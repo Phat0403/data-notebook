@@ -1,0 +1,12 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "data-notebook",
+  "compatibility_date": "2026-12-10",
+  "observability": {
+    "enabled": true
+  },
+  "assets": {
+    "not_found_handling": "single-page-application"
+  },
+  "routes": [{ "pattern": "ddia.phat.fyi", "custom_domain": true }]
+}

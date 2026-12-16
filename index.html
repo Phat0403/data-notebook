@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Data Notebook — learn DDIA with animated diagrams</title>
+    <meta name="description" content="Learn Designing Data-Intensive Applications (Martin Kleppmann) chapter by chapter: every idea is an animated diagram you step through — foundations first, then real use cases." />
+    <meta name="theme-color" content="#fbf8f1" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <script>
+      // theme before first paint: no flash
+      try { const t = localStorage.getItem('dn:theme'); if (t === 'dark' || (!t && matchMedia('(prefers-color-scheme: dark)').matches)) document.documentElement.dataset.theme = 'dark'; } catch {}
+    </script>
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="#/" aria-label="Data Notebook — home">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <span class="brand-name">Data <b>Notebook</b></span>
+      </a>
+      <nav class="topnav" aria-label="Main">
+        <a href="#/" data-nav="home">Roadmap</a>
+        <a href="#/learn" data-nav="learn">Learn</a>
+        <a href="#/use-cases" data-nav="cases">Use cases</a>
+        <a href="#/practice" data-nav="practice">Practice</a>
+      </nav>
+      <button class="search-btn" type="button" id="open-search">
+        <span>Search lessons &amp; concepts…</span><kbd>⌘K</kbd>
+      </button>
+      <button class="icon-btn" type="button" id="toggle-theme" aria-label="Toggle light / dark" title="Graph paper / Chalkboard"></button>
+      <button class="icon-btn menu-btn" type="button" id="toggle-menu" aria-label="Open contents"></button>
+    </header>
+    <div id="app"></div>
+    <dialog id="search" aria-label="Search">
+      <form method="dialog" class="search-box">
+        <input type="search" name="q" placeholder="Try: replication, b-tree, write skew, percentile…" autocomplete="off" aria-label="Search query" />
+        <kbd>Esc</kbd>
+      </form>
+      <ul class="search-results" role="listbox"></ul>
+    </dialog>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

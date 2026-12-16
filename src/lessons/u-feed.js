@@ -1,0 +1,200 @@
+// Use case · A social feed at scale (extends Chapter 1's Twitter example)
+export default {
+  id: 'u-feed',
+  chapter: 'U',
+  order: 6,
+  title: 'A Social Feed at Scale',
+  summary: 'Take Chapter 1’s Twitter timelines all the way: storage, partitioning, replication and the fan-out pipeline.',
+  minutes: 14,
+  level: 'advanced',
+  pages: '',
+  builds: [1, 2, 5, 6, 11],
+  legend: ['write', 'read', 'event', 'repl'],
+  metrics: [
+    { id: 'reads', label: 'Timeline reads', icon: 'Eye', unit: '/s' },
+    { id: 'p99', label: 'Read p99', icon: 'Gauge', unit: 'ms' },
+    { id: 'lag', label: 'Post → feed', icon: 'Timer' },
+  ],
+  goals: [
+    { text: 'Choose load parameters and the read/write split (Ch 1)', step: 1 },
+    { text: 'Model posts, follows and timelines (Ch 2)', step: 2 },
+    { text: 'Partition timelines by user, posts by author (Ch 6)', step: 3 },
+    { text: 'Fan-out as a stream pipeline with a celebrity path (Ch 1, 11)', step: 4 },
+    { text: 'Replicate for reads and handle read-your-writes (Ch 5)', step: 6 },
+  ],
+  steps: [
+    {
+      short: 'Load',
+      tag: 'case',
+      title: 'Start from the load parameters',
+      body: [
+        'Chapter 1’s numbers: ~4.6 k posts/s, ~300 k timeline reads/s, average 75 followers, a long tail up to 30 M. Reads dominate by ~65×, and the follower distribution drives write cost.',
+        'Target: timeline read p99 under 200 ms; a post appears in followers’ feeds within 5 s.',
+      ],
+      metrics: { reads: '300 k', p99: 'target 200', lag: 'target 5 s' },
+      scene: {
+        nodes: {
+          w: { kind: 'user', icon: 'Pencil', x: 0, y: 5, label: 'Posts', sub: '4.6 k/s' },
+          s: { kind: 'app', x: 13, y: 5, label: 'Feed service' },
+          r: { kind: 'users', x: 26, y: 5, label: 'Reads', sub: '300 k/s' },
+        },
+        links: { a: { from: 'w', to: 's' }, b: { from: 's', to: 'r' } },
+        flows: [{ link: 'a', kind: 'write', rate: 0.4 }, { link: 'b', kind: 'read', rate: 3 }],
+      },
+    },
+    {
+      short: 'Data model',
+      tag: 'technique',
+      title: 'Three kinds of data, three models',
+      body: [
+        'The <b>follow graph</b> is many-to-many (Chapter 2) — a relational table or a graph store. <b>Posts</b> are self-contained documents with good locality. <b>Timelines</b> are per-user lists of post ids: a derived, denormalized cache.',
+        'Timelines store ids, not copies: a post edit then needs no fan-out, only the post document changes.',
+      ],
+      metrics: { reads: '300 k', p99: '—', lag: '—' },
+      scene: {
+        groups: {
+          follows: { x: 0, y: 0, label: 'follows (many-to-many)', cells: ['follower', 'followee'], tone: 'blue' },
+          posts: { x: 0, y: 6, label: 'posts (documents)', cells: ['{ id, author, text, media, ts }'], tone: 'green' },
+          tl: { x: 0, y: 12, label: 'timeline:bob (derived list of ids)', cells: ['p991', 'p987', 'p970', 'p944', '…'], tone: 'orange' },
+        },
+      },
+    },
+    {
+      short: 'Partition',
+      tag: 'technique',
+      title: 'Partition by the key you read with',
+      body: [
+        'Timelines are read by owner, so partition them by <b>hash(user id)</b> (Chapter 6): one read touches one partition. Posts are looked up by id; partition by hash(post id).',
+        'Avoid partitioning posts by time — all new writes would land on one hot partition, like the book’s sensor-timestamp example.',
+      ],
+      metrics: { reads: '300 k', p99: '~20 ms', lag: '—' },
+      scene: {
+        nodes: {
+          r: { kind: 'user', x: 0, y: 7, label: 'Bob opens app' },
+          rt: { kind: 'lb', x: 9, y: 7, label: 'Router', sub: 'hash(bob)' },
+          p1: { kind: 'db', x: 20, y: 0, label: 'Timeline part. 1' },
+          p2: { kind: 'db', x: 20, y: 7, label: 'Timeline part. 2', state: 'focus' },
+          p3: { kind: 'db', x: 20, y: 14, label: 'Timeline part. 3' },
+        },
+        links: { a: { from: 'r', to: 'rt' }, b: { from: 'rt', to: 'p2' }, c: { from: 'rt', to: 'p1', dash: true }, d: { from: 'rt', to: 'p3', dash: true } },
+        flows: [{ link: 'a', kind: 'read', bounce: true, backKind: 'res' }, { link: 'b', kind: 'read', bounce: true, backKind: 'res' }],
+      },
+    },
+    {
+      short: 'Pipeline',
+      tag: 'solution',
+      title: 'Fan-out as a stream pipeline',
+      body: [
+        'Posting writes the post, then appends “posted p991 by alice” to a partitioned log. Fan-out workers consume it, look up alice’s followers, and append p991 to each follower’s timeline.',
+        'The log decouples the user’s request from the 75 (or 30 M) downstream writes: posting returns fast, and workers scale out by adding consumers to partitions (Chapter 11).',
+      ],
+      changes: ['+ Post event log', '+ Fan-out consumer group'],
+      metrics: { reads: '300 k', p99: '~20 ms', lag: '~1 s' },
+      good: ['lag'],
+      scene: {
+        nodes: {
+          a: { kind: 'user', x: 0, y: 7, label: 'Alice posts' },
+          ps: { kind: 'db', x: 9, y: 0, label: 'Posts store' },
+          log: { kind: 'log', x: 9, y: 7, label: 'Post events' },
+          f1: { kind: 'worker', x: 20, y: 3, label: 'Fan-out 1' },
+          f2: { kind: 'worker', x: 20, y: 11, label: 'Fan-out 2' },
+          fg: { kind: 'graph', x: 31, y: 0, label: 'Follow graph' },
+          tl: { kind: 'cache', x: 31, y: 14, label: 'Timelines' },
+        },
+        links: { w: { from: 'a', to: 'ps' }, e: { from: 'a', to: 'log' }, c1: { from: 'log', to: 'f1' }, c2: { from: 'log', to: 'f2' }, g: { from: 'f1', to: 'fg' }, t1: { from: 'f1', to: 'tl' }, t2: { from: 'f2', to: 'tl' } },
+        flows: [{ link: 'w', kind: 'write', rate: 0.5 }, { link: 'e', kind: 'event', rate: 0.5 }, { link: 'c1', kind: 'event', rate: 0.5 }, { link: 'c2', kind: 'event', rate: 0.5 }, { link: 'g', kind: 'read', bounce: true, rate: 0.5 }, { link: 't1', kind: 'write', rate: 2 }, { link: 't2', kind: 'write', rate: 2 }],
+      },
+    },
+    {
+      short: 'Celebrities',
+      tag: 'tradeoff',
+      title: 'The celebrity path',
+      body: [
+        'Fanning out one celebrity post means 30 M timeline writes, saturating workers and delaying everyone else’s posts.',
+        'Hybrid (Chapter 1): accounts above a follower threshold skip fan-out. At read time the feed service merges the precomputed timeline with recent posts from the celebrities the reader follows.',
+      ],
+      metrics: { reads: '300 k', p99: '~60 ms', lag: '~1 s' },
+      scene: {
+        nodes: {
+          c: { kind: 'user', icon: 'Crown', tone: 'amber', x: 0, y: 12, label: 'Celebrity post' },
+          cs: { kind: 'db', x: 11, y: 12, label: 'Celebrity posts', sub: 'by author' },
+          tl: { kind: 'cache', x: 11, y: 2, label: 'Bob’s timeline' },
+          m: { kind: 'app', x: 23, y: 7, label: 'Merge on read' },
+          b: { kind: 'user', x: 33, y: 7, label: 'Bob' },
+        },
+        links: { a: { from: 'c', to: 'cs' }, b: { from: 'tl', to: 'm' }, d: { from: 'cs', to: 'm' }, e: { from: 'm', to: 'b' } },
+        flows: [{ link: 'a', kind: 'write', rate: 0.3 }, { link: 'b', kind: 'read', rate: 1.5 }, { link: 'd', kind: 'read', rate: 1.5 }, { link: 'e', kind: 'read', rate: 1.5 }],
+      },
+    },
+    {
+      short: 'Replicas',
+      tag: 'technique',
+      title: 'Replicate timelines for read throughput',
+      body: [
+        'Each timeline partition has a leader and followers (Chapter 5). Reads spread across followers; asynchronous replication keeps writes fast.',
+        'Replica lag is fine for other people’s posts — but Alice must see <b>her own</b> post immediately. Route a user’s reads of their own profile to the leader for a minute after they post (<span class="term">read-your-writes</span>), and pin each session to one replica (<span class="term">monotonic reads</span>) so the feed doesn’t jump backwards on refresh.',
+      ],
+      metrics: { reads: '300 k', p99: '~60 ms', lag: '~1 s' },
+      scene: {
+        nodes: {
+          l: { kind: 'db', icon: 'Crown', x: 12, y: 6, label: 'Leader' },
+          f1: { kind: 'db', x: 24, y: 0, label: 'Follower 1' },
+          f2: { kind: 'db', x: 24, y: 12, label: 'Follower 2', tags: [{ text: 'lag 800 ms', tone: 'amber' }] },
+          alice: { kind: 'user', x: 0, y: 6, label: 'Alice', sub: 'just posted → leader' },
+          bob: { kind: 'user', x: 35, y: 6, label: 'Bob', sub: 'pinned to follower 1' },
+        },
+        links: { r1: { from: 'l', to: 'f1' }, r2: { from: 'l', to: 'f2' }, a: { from: 'alice', to: 'l' }, b: { from: 'bob', to: 'f1' } },
+        flows: [{ link: 'r1', kind: 'repl', rate: 0.8 }, { link: 'r2', kind: 'repl', rate: 0.5 }, { link: 'a', kind: 'read', bounce: true, backKind: 'res' }, { link: 'b', kind: 'read', bounce: true, backKind: 'res' }],
+      },
+    },
+    {
+      short: 'Rebuild',
+      tag: 'insight',
+      title: 'Timelines are disposable',
+      body: [
+        'Timelines are derived from posts + follows. If the ranking changes or a cache node is lost, rebuild them by replaying post events or recomputing in a batch job — the system of record is untouched.',
+        'Inactive users’ timelines can be dropped and rebuilt on next login, saving fan-out work for people who never read.',
+      ],
+      metrics: { reads: '300 k', p99: '~60 ms', lag: '~1 s' },
+      scene: {
+        nodes: {
+          ps: { kind: 'db', x: 0, y: 1, label: 'Posts (record)' },
+          fg: { kind: 'graph', x: 0, y: 11, label: 'Follows (record)' },
+          job: { kind: 'batch', x: 13, y: 6, label: 'Rebuild job' },
+          tl: { kind: 'cache', x: 26, y: 6, label: 'Timelines', sub: 'derived', tags: [{ text: 'rebuilt', tone: 'green' }] },
+        },
+        links: { a: { from: 'ps', to: 'job' }, b: { from: 'fg', to: 'job' }, c: { from: 'job', to: 'tl' } },
+        flows: [{ link: 'a', kind: 'read', rate: 1.5 }, { link: 'b', kind: 'read', rate: 1.5 }, { link: 'c', kind: 'write', rate: 1.5 }],
+      },
+    },
+    {
+      short: 'Recap',
+      tag: 'recap',
+      title: 'Recap: the feed, layer by layer',
+      body: ['Every layer of the design came from a chapter: load parameters, data models, partitioning, replication and streams.'],
+      compare: {
+        head: ['Layer', 'Choice', 'From'],
+        rows: [
+          ['Load', 'Reads ≫ writes; follower tail matters', 'Ch 1'],
+          ['Model', 'Graph for follows, docs for posts, id lists for timelines', 'Ch 2'],
+          ['Partitioning', 'Timelines by user, posts by id', 'Ch 6'],
+          ['Fan-out', 'Log + consumers; celebrities merged on read', 'Ch 1, 11'],
+          ['Replication', 'Leader/followers; read-your-writes, monotonic reads', 'Ch 5'],
+        ],
+      },
+      quiz: {
+        q: 'Alice posts, refreshes, and her post is missing. Which guarantee is broken, and the simplest fix?',
+        options: ['Linearizability — use 2PC', 'Read-your-writes — serve her own recent reads from the leader', 'Monotonic reads — add more followers'],
+        answer: 1,
+        explain: 'Her read hit a lagging follower. Read-your-writes consistency can be had cheaply by routing a user’s reads of their own data to the leader for a short time after a write.',
+      },
+      metrics: { reads: '300 k', p99: '~60 ms', lag: '~1 s' },
+      good: ['p99', 'lag'],
+      scene: {
+        nodes: { a: { kind: 'user', x: 0, y: 7, label: 'Post' }, log: { kind: 'log', x: 10, y: 7, label: 'Events' }, f: { kind: 'worker', x: 20, y: 7, label: 'Fan-out' }, tl: { kind: 'cache', x: 30, y: 7, label: 'Timelines' }, b: { kind: 'users', x: 40, y: 7, label: 'Readers' } },
+        links: { a1: { from: 'a', to: 'log' }, a2: { from: 'log', to: 'f' }, a3: { from: 'f', to: 'tl' }, a4: { from: 'tl', to: 'b' } },
+        flows: [{ link: 'a1', kind: 'event', rate: 0.5 }, { link: 'a2', kind: 'event', rate: 0.5 }, { link: 'a3', kind: 'write', rate: 1.5 }, { link: 'a4', kind: 'read', rate: 3 }],
+      },
+    },
+  ],
+};
