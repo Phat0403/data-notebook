@@ -19,6 +19,8 @@ const $ = (sel, root = document) => root.querySelector(sel);
 // ───────────────────────── chrome ─────────────────────────
 
 const themeBtn = $('#toggle-theme');
+const starLink = `<a class="star-link" href="https://github.com/Phat0403/data-notebook" target="_blank" rel="noopener noreferrer" aria-label="Star on GitHub: Data Notebook (opens in a new tab)" title="Star Data Notebook on GitHub (opens in a new tab)">${icon('Star')}<span>Star on GitHub</span></a>`;
+themeBtn.insertAdjacentHTML('beforebegin', starLink);
 const paintThemeBtn = () => { themeBtn.innerHTML = icon(document.documentElement.dataset.theme === 'dark' ? 'Sun' : 'Moon'); };
 themeBtn.addEventListener('click', () => {
   const dark = document.documentElement.dataset.theme !== 'dark';
@@ -153,6 +155,7 @@ function stepCard(l, n) {
   out += next ? `<a class="btn btn-primary" href="#/${l.id}/${n + 1}">Next: ${esc(next.short)} ${icon('ArrowRight')}</a>`
     : nextLesson ? `<a class="btn btn-primary" href="#/${nextLesson.id}/1">Next lesson ${icon('ArrowRight')}</a>` : `<a class="btn btn-primary" href="#/">Back to roadmap ${icon('MapPin')}</a>`;
   out += `</footer><p class="kbd-hint"><kbd>←</kbd><kbd>→</kbd> step · <kbd>R</kbd> replay · <kbd>Space</kbd> pause</p>`;
+  if (n === N) out += `<div class="recap-star">Was this lesson helpful? ${starLink}</div>`;
   return out;
 }
 

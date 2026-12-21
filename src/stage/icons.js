@@ -9,7 +9,7 @@ import {
   Ticket, Plane, Hotel, Rss, Ghost, Skull, Scissors, Copy, Hourglass, FlaskConical, Microscope, Puzzle, Link, Unlink,
   Play, Pause, RotateCcw, ArrowLeft, ArrowRight, Moon, Sun, Menu, ChevronRight, ChevronDown, Sparkles, Lightbulb,
   CircleAlert, CircleCheck, CircleX, ListChecks, Signal, Map as MapIcon, Route, Notebook, Pencil,
-  Calculator, ChevronUp, SquareCheckBig, CircleDot, PencilRuler, PencilLine, ListOrdered, Link2, Dumbbell, Eraser, Target,
+  Calculator, ChevronUp, SquareCheckBig, CircleDot, PencilRuler, PencilLine, ListOrdered, Link2, Dumbbell, Eraser, Target, Star,
 } from 'lucide';
 
 export const ICONS = {
@@ -22,7 +22,7 @@ export const ICONS = {
   Ticket, Plane, Hotel, Rss, Ghost, Skull, Scissors, Copy, Hourglass, FlaskConical, Microscope, Puzzle, Link, Unlink,
   Play, Pause, RotateCcw, ArrowLeft, ArrowRight, Moon, Sun, Menu, ChevronRight, ChevronDown, Sparkles, Lightbulb,
   CircleAlert, CircleCheck, CircleX, ListChecks, Signal, Map: MapIcon, Route, Notebook, Pencil,
-  Calculator, ChevronUp, SquareCheckBig, CircleDot, PencilRuler, PencilLine, ListOrdered, Link2, Dumbbell, Eraser, Target,
+  Calculator, ChevronUp, SquareCheckBig, CircleDot, PencilRuler, PencilLine, ListOrdered, Link2, Dumbbell, Eraser, Target, Star,
 };
 
 // node kinds: default icon + tone. Lessons may override with `icon: '<LucideName>'`.
