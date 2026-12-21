@@ -79,7 +79,7 @@ export const parts = [
     title: 'Use Cases',
     blurb: 'Whole designs that put the book together: each one is built from ideas you met in the chapters.',
     chapters: [
-      { n: 'U', title: 'Designs from the book', pages: '', sections: [] },
+      { n: 'U', title: 'Applied system designs', pages: '', sections: [] },
     ],
   },
 ];

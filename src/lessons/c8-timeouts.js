@@ -4,7 +4,7 @@ export default {
   chapter: 8,
   order: 3,
   title: 'Timeouts, Queueing, and Why Networks Stay Unpredictable',
-  summary: 'There is no correct timeout value, because congestion and queueing make delays unbounded — and could only be fixed by giving up flexibility.',
+  summary: 'A shorter timeout speeds up failover but can move work off healthy nodes. Queueing makes that tradeoff load-dependent.',
   minutes: 12,
   level: 'intermediate',
   pages: '273–278',
@@ -15,22 +15,22 @@ export default {
     { id: 'slot', label: 'Circuit interval', icon: 'Waves', unit: 'µs' },
   ],
   goals: [
-    { text: 'The long-vs-short timeout trade-off, and cascading failure', step: 1 },
-    { text: 'The fictitious 2d+r bound, and why real networks don’t offer it', step: 2 },
-    { text: 'Network congestion and queueing: four places delay hides', step: 3 },
-    { text: 'TCP vs UDP: reliability traded for bounded-ish delay', step: 4 },
-    { text: 'Circuit switching (telephone) vs packet switching (internet), and why we chose the latter', step: 6 },
+    { text: 'Long timeouts wait. Short ones can mark a slow node dead and cascade', step: 1 },
+    { text: 'When 2d + r is a bound, and what a missed deadline still cannot prove', step: 2 },
+    { text: 'Five places a packet waits: switch, OS, VM, TCP flow control, retransmit', step: 3 },
+    { text: 'Why voice calls can skip late packets without eliminating delay', step: 4 },
+    { text: 'A phone circuit reserves bandwidth. The internet shares it, and queues', step: 6 },
   ],
   steps: [
     {
       short: 'No right answer',
       tag: 'setup',
-      title: 'If timeout is the only fault detector, how long should it be?',
+      title: 'Should a 500 ms silence trigger failover?',
       body: [
-        'A <b>long</b> timeout means a long wait before declaring a node dead — users wait, or see errors. A <b>short</b> timeout detects faults faster, but risks declaring a node dead when it only suffered a temporary slowdown.',
-        'Declaring a node dead prematurely is costly: its load shifts to other nodes and the network, which can make an already-struggling system worse, even triggering a <span class="term">cascading failure</span> where nodes declare each other dead in a chain reaction.',
+        'A heartbeat normally arrives every 100 ms. Today a busy worker goes quiet for 600 ms. A 500 ms timeout would trigger failover even if the worker recovered a moment later. A longer timeout would also leave users waiting longer after a real crash.',
+        'Calling a node dead too soon moves its work onto the other nodes and the network. If the system is already struggling, that makes it worse. Nodes can then mark each other dead. That is a <span class="term">cascading failure</span>.',
       ],
-      callout: { kind: 'warn', text: 'In the extreme case, every node declares every other node dead, and everything stops working.' },
+      callout: { kind: 'warn', text: 'In the extreme, every node marks every other node dead, and the system stops.' },
       scene: {
         nodes: {
           n1: { kind: 'server', x: 0, y: 2, label: 'Node 1', state: 'down' },
@@ -46,9 +46,9 @@ export default {
       tag: 'setup',
       title: 'If delay had a known upper bound…',
       body: [
-        'Imagine a network that guarantees every packet is delivered within some maximum time <code>d</code>, or lost — never slower. And assume a non-failed node always handles a request within time <code>r</code>.',
-        'Then every successful request would get a response within <code>2d + r</code>; if not, you’d <b>know</b> the network or the node had failed, and that would be a reasonable timeout.',
-        'Unfortunately, most real systems have <b>neither guarantee</b>: asynchronous networks have unbounded delays, and most servers cannot promise a maximum handling time.',
+        'Assume a single request and reply, no retries, and an accurate timer. Each message arrives within <code>d</code> or is lost. A healthy server replies within <code>r</code> of receipt, including queueing.',
+        'If both messages arrive and the server stays healthy, the reply takes at most <code>d + r + d</code>. After that bound, at least one condition failed. Even here, the server could have finished the work and lost the reply.',
+        'On a best-effort network, “unbounded” means <b>no guaranteed maximum</b>. Even a year of fast responses cannot rule out a slower one tomorrow.',
       ],
       metrics: { queue: 0, slot: 0 },
       scene: {
@@ -69,10 +69,11 @@ export default {
       tag: 'problem',
       title: 'Network congestion and queueing',
       body: [
-        'Variability in packet delay is mostly due to <span class="term">queueing</span>, in several places: (1) a <b>switch</b> queues packets converging on the same output link — if the queue fills, packets are dropped and must be re-sent; (2) at the destination, if all CPU cores are busy, the incoming request <b>queues in the OS</b> until the app is ready.',
-        '(3) In virtualized environments, a VM is often <b>paused for tens of ms</b> while another VM uses the core — incoming data queues at the hypervisor meanwhile. (4) TCP itself does <b>flow control</b>, throttling the sender to avoid overload, which adds queueing before data even enters the network; and TCP retransmits a packet it thinks is lost, which the application sees only as extra delay.',
+        'Three inputs feed a single switch output. When packets arrive faster than that link can send them, they wait in a <span class="term">queue</span>. Once it fills, packets may be dropped. Near capacity, there is little spare bandwidth to drain a burst.',
+        'If every CPU is busy, the OS queues the request until the app can take it. That wait has no cap. A VM is often paused for tens of milliseconds while another VM uses the core. The hypervisor queues incoming data during the pause.',
+        'TCP <b>flow control</b> protects the receiver’s buffers. <b>Congestion control</b> limits traffic in response to network conditions. Both can leave bytes waiting at the sender. If TCP recovers a loss by retransmitting, the application sees extra delay.',
       ],
-      callout: { kind: 'book', text: 'Figure 8-2: if ports 1, 2 and 4 all send to port 3 at once, port 3’s output queue fills and packets must wait their turn.' },
+      callout: { kind: 'book', text: 'Figure 8-2: ports 1, 2, and 4 all send to port 3. Port 3’s output queue fills, and packets wait.' },
       metrics: { queue: 3 },
       bad: ['queue'],
       scene: {
@@ -92,10 +93,10 @@ export default {
     {
       short: 'TCP vs UDP',
       tag: 'tradeoff',
-      title: 'TCP vs UDP: reliability vs timeliness',
+      title: 'TCP vs UDP: reliability vs delay variability',
       body: [
-        'Latency-sensitive apps like video conferencing or VoIP often use <span class="term">UDP</span> instead of TCP. UDP skips flow control and retransmission, avoiding some causes of variable delay — though it still suffers from switch queues and scheduling delays.',
-        'UDP is right when <b>delayed data is worthless</b>: in a voice call, there’s no time to retransmit a lost packet before its slot is due to play, so the app fills the gap with silence and moves on.',
+        'Video calls and VoIP often use <span class="term">UDP</span> instead of TCP. UDP does not do flow control, and it does not resend lost packets. That removes some causes of variable delay. Switch queues and scheduling delays remain.',
+        'UDP fits when <b>late data is worthless</b>. In a voice call there is no time to resend a packet before it should play. The app fills the gap with silence and moves on.',
       ],
 
       scene: {
@@ -113,14 +114,14 @@ export default {
       tag: 'solution',
       title: 'Timeouts must be chosen experimentally',
       body: [
-        'In public clouds and multitenant datacenters, the network, switches and each machine’s NIC and CPUs are <b>shared</b>. Batch workloads like MapReduce can saturate links; a <span class="term">noisy neighbor</span> on shared infrastructure can make delays highly variable, and you have no control over it.',
-        'There is no "correct" fixed timeout — you measure the <b>distribution of round-trip times</b> over time and many machines, and trade off detection speed against risk of false positives. Better still: continually measure response times and jitter, and adjust automatically — a <span class="term">Phi Accrual failure detector</span> does this (used in Akka and Cassandra); TCP’s own retransmission timeout works similarly.',
+        'In public clouds and shared datacenters, links, switches, NICs, and CPUs are <b>shared</b>. A batch job such as MapReduce can fill a link. A <span class="term">noisy neighbor</span> can make delay swing, and you do not control it.',
+        'Measure round-trip times under normal and peak load. Compare false alarms with the cost of waiting through a crash. A <span class="term">Phi Accrual failure detector</span> uses past heartbeat gaps to score how unusual the current silence is. Your policy decides when to act.',
       ],
-      callout: { kind: 'tip', text: 'Phi Accrual: instead of a fixed threshold, output a suspicion level that rises the longer you’ve heard nothing, calibrated against the normal distribution of delays.' },
+      callout: { kind: 'tip', text: 'Phi Accrual and TCP’s retransmission timeout both follow measured delay. Neither one proves the node is dead.' },
       scene: {
         nodes: {
           det: { kind: 'worker', x: 10, y: 6, size: 'lg', label: 'Phi Accrual detector', sub: 'adaptive suspicion' },
-          hist: { kind: 'chart', x: 0, y: 15, label: 'RTT history' },
+          hist: { kind: 'chart', x: 0, y: 15, label: 'Heartbeat gaps' },
           out: { kind: 'app', x: 22, y: 15, icon: 'TriangleAlert', tone: 'amber', label: 'Suspicion level', sub: 'not binary' },
         },
         links: { a: { from: 'hist', to: 'det' }, b: { from: 'det', to: 'out' } },
@@ -131,8 +132,8 @@ export default {
       tag: 'case',
       title: 'Could the network just guarantee bounded delay?',
       body: [
-        'The fixed-line telephone network is extremely reliable because it uses <span class="term">circuit switching</span>: making a call reserves a fixed amount of bandwidth along the whole route. An ISDN network runs at 4,000 frames/s, and a call gets 16 bits of guaranteed space per frame — exactly 16 bits every 250 μs, for the call’s duration.',
-        'Because that space is reserved ahead of time, there is <b>no queueing</b>, so end-to-end latency has a fixed upper bound — a <span class="term">bounded delay</span>. Datacenter networks and the internet use <span class="term">packet switching</span> instead: Ethernet and IP packets opportunistically share whatever bandwidth is free, which means queueing and unbounded delay.',
+        'A traditional telephone call reserves capacity at each hop. In the ISDN example, the circuit gets 16 bits per direction in each of 4,000 frames per second. That is one slot every 250 μs, even if nobody speaks.',
+        'Once the circuit is set up, other calls cannot take its slots. That gives a <span class="term">bounded delay</span> on a functioning route. Best-effort packets share links without such reservations, so competing traffic can delay them.',
       ],
       metrics: { slot: 250, queue: 0 },
       good: ['slot', 'queue'],
@@ -155,11 +156,11 @@ export default {
       tag: 'insight',
       title: 'Packet switching is optimized for bursty traffic',
       body: [
-        'A circuit suits a call: roughly constant bits per second for its whole duration. A web page, email or file transfer has no fixed rate — you just want it done fast. On a circuit you’d have to <b>guess a bandwidth</b>: too low wastes capacity, too high and the circuit can’t even be set up.',
-        'TCP instead adapts its rate to whatever capacity is available. Hybrid attempts exist (ATM; InfiniBand reduces queueing with link-layer flow control but still suffers congestion), and QoS/admission control can emulate circuits on packet networks — but this is <b>not enabled</b> in multitenant clouds or over the internet today.',
-        'More generally: variable delay is the price of <span class="term">dynamic resource partitioning</span> — better utilization, at the cost of unpredictable queueing. A statically partitioned resource (a dedicated circuit, a dedicated CPU) buys bounded latency, at the cost of being idle whenever it isn’t being used.',
+        'Reserve too little bandwidth for a file transfer and it finishes slowly even on an idle link. Reserve too much and the network might refuse the circuit or leave capacity unused.',
+        'Packet switching lets bursts use idle capacity. A packet network can also offer bounds if it reserves resources, controls how much traffic enters and enforces the limits at every hop. Ordinary internet traffic has no such end-to-end contract.',
+        'A bound on the network alone still leaves server time. A request can sit in an application queue long after its last byte arrives.',
       ],
-      callout: { kind: 'insight', text: 'Variable delay is not a law of nature — it’s a cost/benefit trade-off between utilization and predictability.' },
+      callout: { kind: 'insight', text: 'Variable delay is not a law of nature. It is the price of using the hardware more fully.' },
 
       scene: {
         nodes: {
@@ -173,9 +174,9 @@ export default {
       short: 'Recap',
       tag: 'recap',
       title: 'Recap: timeouts and network types',
-      body: ['No timeout is ever "correct" because queueing makes delays unbounded by design — the network trades predictability for utilization.'],
+      body: ['Choose a timeout from measured delays and the cost of mistakes. Best-effort networks share spare capacity efficiently but promise no maximum delay.'],
       compare: {
-        head: ['', 'Circuit-switched (telephone)', 'Packet-switched (internet/datacenter)'],
+        head: ['', 'Circuit-switched (telephone)', 'Best-effort packets'],
         rows: [
           ['Bandwidth', 'Reserved ahead of time', 'Shared opportunistically'],
           ['Queueing', 'None', 'At switches, OS, hypervisor, TCP'],
@@ -185,10 +186,10 @@ export default {
         ],
       },
       quiz: {
-        q: 'Why can’t datacenter networks simply guarantee a fixed maximum round-trip time, the way a telephone circuit does?',
-        options: ['Because Ethernet hardware is too slow to support it', 'Because packet switching shares bandwidth dynamically, which means queueing whenever multiple senders converge, and no fixed bound', 'Because TCP forbids bounded-delay networks'],
+        q: 'Why does an ordinary best-effort datacenter network offer no fixed delay bound like a reserved phone circuit?',
+        options: ['Because Ethernet hardware is too slow to support it', 'Because competing bursts share links without a guaranteed slot at each hop', 'Because TCP forbids bounded-delay networks'],
         answer: 1,
-        explain: 'Circuit switching reserves bandwidth ahead of time, so there’s no queueing and a fixed bound. Packet switching deliberately shares bandwidth dynamically for better utilization, which introduces queueing and unbounded delay.',
+        explain: 'Reserved slots isolate an established call from competing traffic. Best-effort packets can queue behind other bursts. Packet switching itself does not rule out guarantees; they require extra controls.',
       },
       metrics: { queue: 0, slot: 250 },
       scene: {

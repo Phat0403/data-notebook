@@ -1,15 +1,23 @@
 // Chapter 1 · Scalability: Describing performance (pp. 11–15, Figures 1-4, 1-5)
-// 20 sorted response times (ms) standing in for the book's 100-request sample.
-const RT = [24, 27, 29, 31, 33, 35, 38, 40, 43, 46, 49, 53, 58, 64, 72, 85, 110, 160, 420, 1500];
-const cells = (marks = {}) => RT.map((v, i) => ({ t: String(v), tone: v >= 400 ? 'red' : v >= 100 ? 'amber' : 'green', sub: marks[i], mark: marks[i] ? 'new' : undefined }));
-const sample = (marks, note) => ({ samples: { x: 0, y: 3, cw: 2.4, label: '20 requests, sorted by response time (ms)', note, cells: cells(marks) } });
+// 20 sorted times. Median is the book’s 200 ms example: 10 under 200 ms, 10 over.
+// Worked sample: nearest-rank p95 is item 19. Figure 1-4 uses a different sample.
+const RT = [60, 60, 80, 100, 120, 140, 150, 170, 180, 190, 210, 220, 240, 260, 280, 320, 400, 520, 800, 1500];
+const sample = (marks, note) => {
+  const cells = RT.map((v, i) => ({ t: String(v), tone: v >= 400 ? 'red' : v >= 100 ? 'amber' : 'green', sub: marks[i], mark: marks[i] ? 'new' : undefined }));
+  return {
+    first: { x: 0, y: 1, cw: 2.7, label: 'Ranks 1–10 · fastest first (ms)', cells: cells.slice(0, 10) },
+    last: { x: 0, y: 6, cw: 2.7, label: 'Ranks 11–20 (ms)', cells: cells.slice(10), note },
+  };
+};
+
+const shown = { mean: 300, p50: 200, p95: 800, p99: 1500 };
 
 export default {
   id: 'c1-performance',
   chapter: 1,
   order: 4,
   title: 'Scalability: Describing Performance (Percentiles)',
-  summary: 'Response time is a distribution, not a number. Percentiles tell you what users actually experience.',
+  summary: 'Averages hide slow requests. Read a response-time distribution, then check whether the service meets its targets.',
   minutes: 14,
   level: 'intermediate',
   pages: '11–15',
@@ -22,12 +30,12 @@ export default {
     { id: 'p99', label: 'p99', icon: 'Flame', unit: 'ms' },
   ],
   goals: [
-    { text: 'Two questions about growing load; throughput vs response time', step: 1 },
-    { text: 'Latency is not response time', step: 2 },
-    { text: 'Why the mean misleads and percentiles don’t', step: 4 },
-    { text: 'Tail latency, SLOs and SLAs', step: 6 },
-    { text: 'Queueing, head-of-line blocking and honest load tests', step: 7 },
-    { text: 'Tail latency amplification across backend calls', step: 9 },
+    { text: 'Two questions when load grows, and throughput versus response time', step: 1 },
+    { text: 'Latency is the wait. Response time is what the client sees', step: 2 },
+    { text: 'Why the mean is a poor typical value, and what a percentile says', step: 4 },
+    { text: 'High percentiles, and how an SLO or SLA uses them', step: 6 },
+    { text: 'Queueing, head-of-line blocking, and load tests that do not wait', step: 7 },
+    { text: 'One slow backend call sets the time for the whole user request', step: 9 },
   ],
   steps: [
     {
@@ -35,8 +43,9 @@ export default {
       tag: 'setup',
       title: 'What happens when load grows?',
       body: [
-        'Once load is described, look at growth two ways. <b>Keep resources fixed</b> and increase a load parameter: how does performance change? Or: <b>how much must resources grow</b> to keep performance unchanged?',
-        'Both need performance numbers. In batch systems like Hadoop we care about <span class="term">throughput</span> — records per second, or total job time. In online systems the <span class="term">response time</span> matters more: from sending a request to getting the response.',
+        'Once you can describe the load, look at growth in two ways. Keep the resources fixed (CPU, memory, network) and increase a load parameter: how does performance change? Or, if you want performance unchanged, how much do you have to increase the resources?',
+        'Both questions need performance numbers. In a batch system such as Hadoop, we usually care about <span class="term">throughput</span>: how many records we can process per second, or the total time to run a job on a dataset of a certain size.',
+        'In an online system, <span class="term">response time</span> usually matters more. That is the time between a client sending a request and receiving a response.',
       ],
       metrics: {},
       scene: {
@@ -52,15 +61,15 @@ export default {
     {
       short: 'Latency',
       tag: 'insight',
-      title: 'Latency ≠ response time',
+      title: 'Latency is not response time',
       body: [
-        'They are often used as synonyms, but they differ. <span class="term">Response time</span> is what the client sees: the actual processing (the <span class="term">service time</span>) <b>plus</b> network delays and queueing delays.',
-        '<span class="term">Latency</span> is how long a request waits to be handled — while it is <i>latent</i>, awaiting service.',
+        'A request spends time in transit, waits in a queue, runs on the server and travels back. The client measures that whole interval as <span class="term">response time</span>.',
+        'In this book, <span class="term">latency</span> means the wait before processing starts. The work itself takes <span class="term">service time</span>. Check which interval a dashboard measures before comparing numbers.',
       ],
       metrics: {},
       scene: {
         timeline: {
-          w: 36, span: [0, 10], axis: 'one request →',
+          w: 36, span: [0, 10], axis: 'one request',
           lanes: [{ id: 'c', label: 'Client', kind: 'client' }, { id: 'q', label: 'Queue', kind: 'queue' }, { id: 's', label: 'Server', kind: 'server' }],
           items: [
             { msg: 'request', lane: 'c', to: 'q', t: 0, t2: 1.5, tone: 'violet' },
@@ -77,55 +86,56 @@ export default {
       tag: 'problem',
       title: 'Every request takes a different time',
       body: [
-        'Send the same request again and again and you get a slightly different response time each try. So think of response time as a <b>distribution</b> of values.',
-        'Most requests are fast, with occasional outliers. Some are intrinsically expensive. But random latency also comes from a context switch, a lost packet and TCP retransmission, a garbage-collection pause, a page fault, even <b>vibration in the server rack</b>.',
+        'Repeat the same request and you still get a slightly different response time each time. In a system handling a variety of requests, response time varies a lot. Treat it as a <b>distribution</b> you can measure, not as one number.',
+        'Most requests are reasonably fast. Occasional outliers take much longer. Some outliers are just more expensive, because they process more data.',
+        'You also get variation when every request should take the same time. A context switch to a background process, a lost packet and a TCP retransmission, a garbage-collection pause, a page fault that reads from disk, or mechanical vibration in the server rack can all add delay.',
       ],
       metrics: { mean: null, p50: null, p95: null, p99: null },
-      scene: { groups: sample({}, 'Most are fast; a few are much slower') },
+      scene: { groups: sample({}, 'Most are fast. A few take much longer.') },
     },
     {
       short: 'Mean vs median',
       tag: 'technique',
-      title: 'The mean hides; the median tells',
+      title: 'The mean hides what users waited',
       body: [
-        'The <b>mean</b> (add everything, divide by n) is a poor “typical” value: it doesn’t say how many users actually experienced that delay. Here two slow outliers drag the mean to <b>146 ms</b> — slower than 85% of requests.',
-        'Sort the times instead. The <span class="term">median</span> (<span class="term">p50</span>) is the half-way point: half the requests are faster, half slower. Here it is <b>48 ms</b> (between 46 and 49).',
+        'Add all 20 times and divide by 20: the <b>mean</b> is 300 ms. Yet 15 requests were faster. A few long waits pulled the average up.',
+        'To find the <span class="term">median</span> (p50), sort the sample and look in the middle. With 20 requests, average positions 10 and 11: <b>(190 + 210) / 2 = 200 ms</b>.',
+        'That describes a typical request, not a typical page. A page may need many requests to finish.',
       ],
-      callout: { kind: 'warn', text: 'The median is for a single request. If one page needs several requests, the chance that at least one is slower than the median is much greater than 50%.' },
-      metrics: { mean: 146, p50: 48, p95: null, p99: null },
+      callout: { kind: 'warn', text: 'Try replacing the slowest request with a 10-second timeout. The mean jumps, but the two middle values stay put.' },
+      metrics: { mean: 300, p50: 200, p95: null, p99: null },
       bad: ['mean'],
-      scene: { groups: sample({ 10: 'p50' }, 'mean = 146 ms — almost no request took that long') },
+      scene: { groups: sample({ 9: '#10', 10: '#11' }, 'Median = (190 + 210) / 2 = 200 ms.') },
     },
     {
       short: 'High percentiles',
       tag: 'technique',
       title: 'Higher percentiles show the outliers',
       body: [
-        'To see how bad outliers are, look at <span class="term">p95</span>, <span class="term">p99</span> and <span class="term">p999</span>: the thresholds that 95%, 99% and 99.9% of requests are faster than.',
-        'If p95 is 1.5 s, then 95 of 100 requests take less than 1.5 s, and 5 take 1.5 s or more.',
-        'These high percentiles are called <span class="term">tail latencies</span>.',
+        'How slow are the slowest requests? Use a high <span class="term">percentile</span>, such as p95, p99 or p99.9 (also written p999).',
+        'For this example and the workbook, use <b>nearest rank</b> for the tail: multiply the fraction by the sample size and round the position up, counting from 1. For p95, 0.95 × 20 = 19. Request 19 took <b>800 ms</b>.',
+        'For p99, round 19.8 up to 20: <b>1,500 ms</b>. With only 20 samples, p99 is just the maximum. The book’s separate 100-request illustration uses 1.5 s as a p95 threshold.',
       ],
-      metrics: { mean: 146, p50: 48, p95: 420, p99: 1500 },
-      bad: ['p99'],
-      scene: { groups: sample({ 10: 'p50', 18: 'p95', 19: 'p99' }, 'The tail is where users suffer') },
+      metrics: { ...shown },
+      scene: { groups: sample({ 18: 'p95', 19: 'p99' }, '19 of 20 requests took 800 ms or less.') },
     },
     {
       short: 'Why the tail',
       tag: 'insight',
-      title: 'Why the tail matters: SLOs and SLAs',
+      title: 'Why the tail matters',
       body: [
-        'Tail latency directly affects user experience. Amazon specifies internal response times at <b>p999</b>, even though that is 1 in 1,000 requests — the slowest requests often belong to customers with the most data, i.e. the <b>most valuable</b> ones. Amazon saw 100 ms extra response time cut sales by 1%; others report a 1 s slowdown cut satisfaction by 16%.',
-        'Optimising <b>p9999</b> was deemed too expensive for too little benefit: very high percentiles are dominated by random events you can’t control.',
-        'Percentiles go into <span class="term">service level objectives (SLOs)</span> and <span class="term">service level agreements (SLAs)</span>, e.g. “up if median &lt; 200 ms and p99 &lt; 1 s, and up at least 99.9% of the time”.',
+        'Slow requests may come from frequent customers with long order histories. Amazon tracked p99.9 for internal services but judged p99.99 too costly to optimize. That trade-off depends on who is waiting.',
+        'A <span class="term">service level objective (SLO)</span> is a target. A <span class="term">service level agreement (SLA)</span> can attach consequences, such as refunds, to missing a target.',
+        'The book’s example counts a period as up only if <b>p50 &lt; 200 ms and p99 &lt; 1 s</b>. Our sample misses both: 200 ms equals the first limit and 1,500 ms exceeds the second. One sample cannot establish 99.9% uptime over the whole agreement period.',
       ],
-      metrics: { mean: 146, p50: 48, p95: 420, p99: 1500 },
-      bad: ['p99'],
+      metrics: { ...shown },
+      bad: ['p50', 'p99'],
       scene: {
         nodes: {
-          sla: { kind: 'file', icon: 'Handshake', tone: 'teal', x: 0, y: 4, size: 'lg', label: 'SLA', sub: 'p50 < 200 ms · p99 < 1 s · 99.9% up' },
-          vip: { kind: 'user', icon: 'ShoppingCart', tone: 'amber', x: 16, y: 4, label: 'Big customer', sub: 'most data → slowest requests', state: 'hot' },
+          sla: { kind: 'file', icon: 'Handshake', tone: 'teal', x: 0, y: 4, size: 'lg', label: 'Example SLA', sub: 'p50 < 200 ms · p99 < 1 s · 99.9% up' },
+          vip: { kind: 'user', icon: 'ShoppingCart', tone: 'amber', x: 16, y: 4, label: 'Valuable customer', sub: 'many purchases, often the slow requests', state: 'hot' },
         },
-        notes: [{ x: 24, y: 2, w: 10, text: '+100 ms response time → −1% sales (Amazon).', tone: 'red' }],
+        notes: [{ x: 16, y: 11, w: 16, text: 'Amazon: +100 ms response time, sales down 1%.', tone: 'red' }],
       },
     },
     {
@@ -133,21 +143,21 @@ export default {
       tag: 'problem',
       title: 'Queueing and head-of-line blocking',
       body: [
-        'Queueing delays are a large part of high-percentile response times. A server handles only a few things in parallel (e.g. its CPU cores), so a few slow requests hold up everything behind them: <span class="term">head-of-line blocking</span>.',
-        'Even fast requests then look slow to the client. That’s why you must <b>measure response time on the client side</b>.',
+        'Queueing delay is often a large part of response time at high percentiles. A server can process only a small number of things at once, limited for example by its CPU cores, so a few slow requests hold up the ones behind them. That effect is called <span class="term">head-of-line blocking</span>.',
+        'The later request may be fast to process on the server. The client still sees a slow response, because it waited for the earlier request to finish. Because of this, measure response times on the <b>client side</b>.',
       ],
-      metrics: { mean: 146, p50: 48, p95: 420, p99: 1500 },
+      metrics: { ...shown },
       scene: {
         timeline: {
-          w: 36, span: [0, 10], axis: 'one CPU core →',
-          lanes: [{ id: 's', label: 'Server core', kind: 'cpu' }, { id: 'a', label: 'Fast request A', kind: 'client' }, { id: 'b', label: 'Fast request B', kind: 'client' }],
+          w: 36, span: [0, 10], axis: 'one CPU core',
+          lanes: [{ id: 's', label: 'Server core', kind: 'cpu' }, { id: 'a', label: 'Request A', kind: 'client' }, { id: 'b', label: 'Request B', kind: 'client' }],
           items: [
             { bar: 'slow request', lane: 's', t: 0, t2: 6, tone: 'red' },
-            { bar: 'A', lane: 's', t: 6, t2: 7, tone: 'green' },
-            { bar: 'B', lane: 's', t: 7, t2: 8, tone: 'green' },
-            { bar: 'waiting…', lane: 'a', t: 0.5, t2: 6, tone: 'amber' },
-            { bar: 'waiting…', lane: 'b', t: 1, t2: 7, tone: 'amber' },
-            { note: '1 ms of work, ~6 of waiting', lane: 'a', t: 2 },
+            { bar: 'A runs', lane: 's', t: 6, t2: 7, tone: 'green' },
+            { bar: 'B runs', lane: 's', t: 7, t2: 8, tone: 'green' },
+            { bar: 'waiting', lane: 'a', t: 0.5, t2: 6, tone: 'amber' },
+            { bar: 'waiting', lane: 'b', t: 1, t2: 7, tone: 'amber' },
+            { note: 'fast work, long wait', lane: 'a', t: 8.2 },
           ],
         },
       },
@@ -155,49 +165,53 @@ export default {
     {
       short: 'Load testing',
       tag: 'tradeoff',
-      title: 'Honest load tests',
+      title: 'Load tests must not wait for the reply',
       body: [
-        'When generating artificial load, the client must keep sending requests <b>independently of response time</b>.',
-        'If it waits for each response before sending the next, queues stay artificially short in the test — and the measurements look better than reality.',
+        'When you generate load to test scalability, the client needs to keep sending requests independently of the response time.',
+        'If the client waits for the previous request to finish before sending the next one, the queues in the test stay shorter than they would be in reality. That skews the measurements.',
       ],
-      metrics: { mean: null, p50: null, p95: null, p99: null },
+      metrics: { ...shown },
       scene: {
         timeline: {
           w: 36, span: [0, 10],
-          lanes: [{ id: 'bad', label: 'Waits for reply', kind: 'client', tone: 'red' }, { id: 's', label: 'Server', kind: 'server' }, { id: 'good', label: 'Fixed rate', kind: 'client', tone: 'green' }],
+          lanes: [{ id: 'bad', label: 'Waits for reply', kind: 'client', tone: 'red' }, { id: 's', label: 'Server', kind: 'server' }, { id: 'good', label: 'Sends on its own', kind: 'client', tone: 'green' }],
           items: [
             { msg: '', lane: 'bad', to: 's', t: 0, t2: 1, tone: 'red' }, { msg: '', lane: 's', to: 'bad', t: 3, t2: 4, tone: 'red' }, { msg: '', lane: 'bad', to: 's', t: 4, t2: 5, tone: 'red' },
             { msg: '', lane: 'good', to: 's', t: 0, t2: 1, tone: 'green' }, { msg: '', lane: 'good', to: 's', t: 1.5, t2: 2.5, tone: 'green' }, { msg: '', lane: 'good', to: 's', t: 3, t2: 4, tone: 'green' }, { msg: '', lane: 'good', to: 's', t: 4.5, t2: 5.5, tone: 'green' }, { msg: '', lane: 'good', to: 's', t: 6, t2: 7, tone: 'green' },
-            { note: 'queue never builds up → too optimistic', lane: 'bad', t: 5.5 },
-            { note: 'real arrival pattern → real queues', lane: 'good', t: 7.2 },
+            { note: 'queues stay too short', lane: 'bad', t: 6.2 },
+            { note: 'arrivals do not slow down', lane: 'good', t: 8.2 },
           ],
         },
       },
     },
     {
-      short: 'Amplification',
+      short: 'One slow call',
       tag: 'problem',
       title: 'One slow call slows the whole page',
       body: [
-        'Backend services are often called many times to serve one end-user request. Even in parallel, the user waits for the <b>slowest</b> call.',
-        'So if a request needs several backend calls, the chance of hitting a slow one grows — and a larger share of end-user requests become slow. This is <span class="term">tail latency amplification</span>.',
+        'A page needs all seven results. Start all calls together and ignore other overhead. The wait is the <b>maximum</b> response time, not the sum.',
+        'In Figure 1-5, six calls take 76–143 ms. Backend 6 takes <b>487 ms</b>, so speeding up any of the other six alone will not make this page faster.',
+        'More required calls mean more chances to hit a slow one. If the calls are independent and each is fast with probability p, all seven are fast with probability p⁷.',
       ],
-      metrics: { mean: null, p50: null, p95: null, p99: 487 },
-      bad: ['p99'],
+      metrics: { ...shown },
       scene: {
         nodes: {
-          user: { kind: 'user', x: 0, y: 15, label: 'End user', sub: 'waits 487 ms' },
-          web: { kind: 'app', x: 9, y: 15, label: 'Web app' },
-          b1: { kind: 'server', x: 21, y: 0, size: 'sm', label: 'Backend 1', sub: '92 ms' },
-          b2: { kind: 'server', x: 21, y: 5, size: 'sm', label: 'Backend 2', sub: '76 ms' },
-          b3: { kind: 'server', x: 21, y: 10, size: 'sm', label: 'Backend 3', sub: '103 ms' },
-          b4: { kind: 'server', x: 21, y: 15, size: 'sm', label: 'Backend 4', sub: '143 ms' },
-          b5: { kind: 'server', x: 21, y: 20, size: 'sm', label: 'Backend 5', sub: '86 ms' },
-          b6: { kind: 'server', x: 21, y: 25, size: 'sm', label: 'Backend 6', sub: '487 ms', state: 'hot' },
-          b7: { kind: 'server', x: 21, y: 30, size: 'sm', label: 'Backend 7', sub: '133 ms' },
+          user: { kind: 'user', x: 0, y: 6, label: 'End user', sub: 'waits 487 ms' },
+          web: { kind: 'app', x: 10, y: 6, label: 'Web app' },
+          b6: { kind: 'server', x: 22, y: 1, label: 'Backend 6', sub: '487 ms', state: 'hot' },
+          fast: { kind: 'server', x: 22, y: 8, label: 'Other 6 backends', sub: '76–143 ms' },
         },
-        links: Object.fromEntries([['u', { from: 'user', to: 'web' }], ...[1, 2, 3, 4, 5, 7].map((i) => [`l${i}`, { from: 'web', to: `b${i}` }]), ['l6', { from: 'web', to: 'b6', tone: 'red' }]]),
-        flows: [{ link: 'u', kind: 'req', bounce: true, rate: 0.5 }, ...[1, 2, 3, 4, 5, 7].map((i) => ({ link: `l${i}`, kind: 'req', bounce: true, rate: 0.7 })), { link: 'l6', kind: 'slow', rate: 0.5 }],
+        links: {
+          u: { from: 'user', to: 'web' },
+          slow: { from: 'web', to: 'b6', tone: 'red' },
+          rest: { from: 'web', to: 'fast' },
+        },
+        flows: [
+          { link: 'u', kind: 'req', bounce: true, rate: 0.5 },
+          { link: 'slow', kind: 'slow', rate: 0.5 },
+          { link: 'rest', kind: 'req', bounce: true, rate: 0.8 },
+        ],
+        notes: [{ x: 20, y: 13, w: 14, text: 'The page waits for the slowest call.', tone: 'red' }],
       },
     },
     {
@@ -205,17 +219,17 @@ export default {
       tag: 'technique',
       title: 'Computing percentiles in practice',
       body: [
-        'For dashboards, keep a <b>rolling window</b> (say the last 10 minutes) and recompute median and percentiles every minute.',
-        'Naïvely: keep every response time and sort the list each minute. Cheaper approximations exist: <span class="term">forward decay</span>, <span class="term">t-digest</span>, <span class="term">HdrHistogram</span>.',
+        'To put percentiles on a dashboard, calculate them continuously. For example, keep a rolling window of response times from the last ten minutes. Every minute, compute the median and the other percentiles over that window, and plot them.',
+        'The direct way is to keep every response time in the window and sort the list every minute. If that is too expensive, approximations can get a good percentile at low CPU and memory cost: forward decay, t-digest, or HdrHistogram.',
       ],
-      callout: { kind: 'warn', text: 'Averaging percentiles (across time or machines) is mathematically meaningless. To aggregate, add the histograms.' },
-      metrics: {},
+      callout: { kind: 'warn', text: 'Do not average p99s. Add counts from matching histogram buckets across servers, then find the percentile in the combined distribution.' },
+      metrics: { ...shown },
       scene: {
         nodes: {
           m1: { kind: 'server', x: 0, y: 0, label: 'Machine A', sub: 'histogram' },
           m2: { kind: 'server', x: 0, y: 9, label: 'Machine B', sub: 'histogram' },
-          sum: { kind: 'chart', x: 12, y: 4.5, label: 'Σ histograms', tags: [{ text: 'then take p99 ✓', tone: 'green' }] },
-          bad: { kind: 'chart', x: 24, y: 4.5, label: 'avg(p99 A, p99 B)', state: 'hot', tags: [{ text: 'meaningless ✕', tone: 'red' }] },
+          sum: { kind: 'chart', x: 12, y: 4.5, label: 'Add histograms', tags: [{ text: 'then read p99', tone: 'green' }] },
+          bad: { kind: 'chart', x: 24, y: 4.5, label: 'Average of p99s', state: 'hot', tags: [{ text: 'meaningless', tone: 'red' }] },
         },
         links: { a: { from: 'm1', to: 'sum' }, b: { from: 'm2', to: 'sum' } },
         flows: [{ link: 'a', kind: 'event', rate: 0.7 }, { link: 'b', kind: 'event', rate: 0.7 }],
@@ -225,23 +239,23 @@ export default {
       short: 'Recap',
       tag: 'recap',
       title: 'Recap: describing performance',
-      body: ['Report response times as percentiles, measured at the client, aggregated with histograms. Watch the tail — especially when one request fans out to many backends.'],
+      body: ['Report response time as percentiles, measured on the client, and aggregate by adding histograms. A page that calls several backends waits for the slowest call.'],
       compare: {
-        head: ['Metric', 'Tells you', 'Watch out'],
+        head: ['Metric', 'What it says', 'Limit'],
         rows: [
-          ['Mean', 'Total work / n', 'Not what any user felt'],
-          ['p50 (median)', 'Typical single request', 'Pages make many requests'],
-          ['p95 / p99 / p999', 'How bad the outliers are', 'p9999 is costly and noisy'],
+          ['Mean', 'Sum of the times, divided by how many', 'Does not say how many users waited that long'],
+          ['p50 (median)', 'Half of single requests are faster', 'Several requests on a page raise the chance of a slow one'],
+          ['p95, p99, p999', 'How bad the outliers are', 'The 99.99th percentile is expensive and easily disturbed'],
         ],
       },
       quiz: {
-        q: 'p95 response time is 1.5 s. What does that mean?',
-        options: ['The average request takes 1.5 s', '95 of 100 requests finish in under 1.5 s; 5 take 1.5 s or more', '95% of the time the service is up'],
+        q: 'In this 20-request sample, nearest-rank p95 is 800 ms. What does that tell you?',
+        options: ['The average request takes 800 ms', 'At least 19 of the 20 requests took 800 ms or less', 'The service is up 95% of the time'],
         answer: 1,
-        explain: 'A percentile is a threshold on the sorted distribution: 95% of requests are faster than the p95 value.',
+        explain: 'Rank 19 is 800 ms. Only the final request took longer. The mean is 300 ms, and the sample alone tells us nothing about uptime.',
       },
-      metrics: { mean: 146, p50: 48, p95: 420, p99: 1500 },
-      scene: { groups: sample({ 10: 'p50', 18: 'p95', 19: 'p99' }, 'Sort, then read off the percentiles') },
+      metrics: { ...shown },
+      scene: { groups: sample({ 18: 'p95', 19: 'p99' }, 'Median: 200 ms. Nearest-rank p95: 800 ms.') },
     },
   ],
 };

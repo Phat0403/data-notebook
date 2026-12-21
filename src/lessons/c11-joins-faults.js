@@ -27,8 +27,8 @@ export default {
       tag: 'setup',
       title: 'Stream joins: new events can appear anytime',
       body: [
-        'Chapter 10 joined bounded datasets by key. Stream processing generalizes data pipelines to unbounded data, so the same need for joins carries over — but new events arriving at any time make it harder than a batch join.',
-        'The book distinguishes three kinds: <span class="term">stream-stream</span>, <span class="term">stream-table</span>, and <span class="term">table-table</span> joins.',
+        'Chapter 10 joined bounded datasets by key, and those joins matter in a data pipeline. Stream processing is the same pipeline run incrementally on unbounded data, so it needs the same joins. New events can show up at any time, which makes a stream join harder than a batch join.',
+        'Three kinds show up: a <span class="term">stream-stream</span> join, a <span class="term">stream-table</span> join, and a <span class="term">table-table</span> join.',
       ],
       metrics: { offset: null, dup: null },
       scene: {
@@ -47,11 +47,13 @@ export default {
       tag: 'technique',
       title: 'Stream-stream join: click-through rate',
       body: [
-        'Example: log a <b>search</b> event (query + results) and a <b>click</b> event, linked by session ID; you need both to compute click-through rate. The click might never come (abandoned search), or might arrive seconds, days, or — due to network delay — even <b>before</b> the search event.',
-        'Embedding the search details directly inside the click event is not the same as a join: that only tells you about clicked results, not the searches with no click at all, which you need for accurate rates. So you pick a <span class="term">window join</span> — e.g. join a click with a search at most one hour apart.',
-        'To implement it, the processor keeps <b>state</b>: all recent events indexed by session ID in both directions. A new search or click event is added to its index, and the other index is checked for a matching session.',
+        'Say the site logs a <b>search</b> (the query and the results returned) and a <b>click</b> on a result. The two events share a session ID. Click-through rate needs both.',
+        'The click may never come, if the user abandons the search. If it comes, the gap may be a few seconds, or as long as days or weeks. Network delay can even deliver the click <b>before</b> the search.',
+        'Putting the search details inside the click event is not the same as joining. That only records searches where someone clicked. It says nothing about searches with no click, and you need those for an accurate rate. Choose a <span class="term">window join</span>. One example: join a click with a search if they occur at most one hour apart.',
+        'The processor has to keep <b>state</b>. For example, every event from the last hour, indexed by session ID. When a search or a click arrives, add it to its index, and look in the other index for an event with the same session ID.',
+        'A join only ever matches against state held by its own task, so both input topics need the same partitioning key. Partition searches and clicks by session ID, and a session’s search and its click are always routed to the same partition and the same task. Key either stream by something else — say, a random ID per event — and the two can land on different tasks that never see each other, so matching searches silently go unmatched even though the events both arrived.',
       ],
-      metrics: { offset: 1, dup: 0 },
+      metrics: { dup: 0 },
       scene: {
         timeline: {
           w: 34, span: [0, 10], axis: 'time →',
@@ -71,11 +73,12 @@ export default {
       tag: 'technique',
       title: 'Stream-table join: enrichment',
       body: [
-        'Chapter 10 joined activity events against a user-profile database (Figure 10-2). Doing the same continuously: input is a stream of activity events with a user ID; output is the same events enriched with profile data.',
-        'Querying a remote database per event is slow and risks overload. Better: load a <b>local copy</b> of the table into the processor — an in-memory hash table or local-disk index — exactly like the hash joins of Chapter 10’s map-side joins.',
-        'Unlike a batch job’s fixed point-in-time snapshot, a long-running stream processor’s local copy must stay current. <span class="term">Change data capture</span> solves this: the processor also subscribes to the profile table’s changelog, and updates its local copy whenever a profile changes.',
+        'Chapter 10 joined user-activity events with a database of user profiles (Figure 10-2). The same join can run continuously. The input is a stream of activity events, each with a user ID. The output is that stream enriched with the user’s profile.',
+        'The processor can look up the user ID in a remote database on every event. That is likely to be slow, and it can overload the database.',
+        'Another approach is a <b>local copy</b> inside the processor, so the lookup needs no network round trip. If the copy is small, an in-memory hash table is enough. Otherwise use an index on local disk. That is the same idea as the hash joins in Chapter 10’s map-side joins.',
+        'A batch job reads a point-in-time snapshot. A stream processor runs for a long time, and the profiles change, so the local copy has to stay current. <span class="term">Change data capture</span> does that. The processor subscribes to the profile changelog as well as the activity stream, and updates its local copy when a profile is created or modified.',
       ],
-      metrics: { offset: 4, dup: 0 },
+      metrics: { dup: 0 },
       scene: {
         nodes: {
           act: { kind: 'stream', x: 0, y: 1, label: 'Activity events' },
@@ -92,11 +95,12 @@ export default {
       tag: 'technique',
       title: 'Table-table join: materializing the timeline',
       body: [
-        'Recall the Twitter timeline cache (Chapter 1): too expensive to merge all followees’ tweets at read time, so instead maintain a per-user “inbox”. Event processing needed: a new tweet is added to every follower’s timeline; a deleted tweet is removed from all of them; a new follow copies recent tweets in; an unfollow removes them.',
-        'This is exactly a materialized view for a query that <b>joins two tables</b> — tweets and follows — grouped by follower. The timeline cache is simply that join’s result, kept up to date as either table changes.',
-        'Footnote worth keeping: if a stream is the derivative of a table, a join is like a product <code>u·v</code>, and the product rule <code>(u·v)′ = u′v + uv′</code> literally describes this — whenever tweets change, join with current follows; whenever follows change, join with current tweets.',
+        'The Twitter home timeline (Chapter 1) is too expensive to build at read time by walking everyone the user follows and merging their recent tweets. Keep a per-user inbox instead, and write tweets into it as they are sent.',
+        'When user u sends a tweet, add it to the timeline of everyone following u. When a user deletes a tweet, remove it from those timelines. When u1 starts following u2, add u2’s recent tweets to u1’s timeline. When u1 unfollows u2, remove u2’s tweets from that timeline.',
+        'The processor needs a stream of tweet events (send and delete) and a stream of follow events (follow and unfollow). It also keeps the set of followers for each user, so a new tweet knows which timelines to update. That state is a materialized view of a query that <b>joins two tables</b>, tweets and follows, grouped by follower. The timeline cache is that query’s result, updated whenever either table changes.',
+        'The chapter’s footnote: if a stream is the derivative of a table, and a join is a product <code>u·v</code>, the product rule <code>(u·v)′ = u′v + uv′</code> is this process. When tweets change, join them with the current follows. When follows change, join them with the current tweets.',
       ],
-      metrics: { offset: 7, dup: 0 },
+      metrics: { dup: 0 },
       scene: {
         nodes: {
           tweets: { kind: 'table', x: 0, y: 1, label: 'tweets (stream)' },
@@ -113,8 +117,9 @@ export default {
       tag: 'tradeoff',
       title: 'Time-dependence: what point in time?',
       body: [
-        'All three join kinds have the processor maintain state from one input and query it from the other. The <b>order</b> of events maintaining that state matters — follow then unfollow gives a different result than unfollow then follow.',
-        'A partitioned log preserves order within one partition, but gives <b>no ordering guarantee across streams or partitions</b>. So: if a profile update and an activity event happen around the same time, which profile version gets joined with which event? If ordering is undetermined, the join is <b>non-deterministic</b> — rerunning the same job on the same input can produce a different result, since interleaving can differ each run. Logging the interleaving helps diagnose this, but is not enough on its own for fault recovery.',
+        'All three joins keep some state from one input and query it from the other: search and click events, user profiles, or the follower list. The order of the events that maintain that state matters. Follow then unfollow is a different result from unfollow then follow.',
+        'Inside one partition of a log, order is preserved. Across different streams or partitions, there is typically no ordering guarantee. If a profile update and an activity event happen around the same time, which profile version is joined?',
+        'If that order is undetermined, the join is <b>non-deterministic</b>. Run the same job again and the events may interleave differently, so the result can change. Logging the interleaving helps, but it is not enough when you recover from a fault.',
       ],
       callout: { kind: 'warn', text: 'Non-determinism from cross-stream ordering is the seed of the fault-tolerance problem discussed next.' },
       scene: {
@@ -134,11 +139,12 @@ export default {
       tag: 'problem',
       title: 'Microbatching and checkpointing',
       body: [
-        'Batch frameworks tolerate faults easily: restart a failed task elsewhere, discard its output, and the final result is as if nothing failed — <span class="term">exactly-once semantics</span>. Streams make this harder: you can’t wait for “the job to finish” before exposing output, because a stream never finishes.',
-        '<span class="term">Microbatching</span> (Spark Streaming) treats small chunks (around 1 second — smaller means more scheduling overhead, larger means more delay) as miniature batch jobs; it implicitly creates a tumbling window by processing time, so larger windows must explicitly carry state across microbatches.',
-        'Apache Flink instead takes periodic rolling <span class="term">checkpoints</span> of operator state to durable storage; on crash, it restarts from the latest checkpoint and discards any output produced since. Both approaches match batch-style exactly-once semantics — <b>as long as the output never leaves the framework</b>.',
+        'A batch framework starts a failed task again on another machine and discards its output. Input files are immutable, each task writes its own file, and output becomes visible only when the task succeeds.',
+        'The visible result matches a run where nothing failed. Records may be processed more than once, but the output looks as if each was processed once. That is <span class="term">exactly-once semantics</span>. A stream cannot wait until the job finishes before showing output, because the job never finishes.',
+        '<span class="term">Microbatching</span>, used by Spark Streaming, cuts the stream into small blocks and treats each block as a tiny batch. The batch size is typically around 1 second. That is a compromise: smaller batches cost more in scheduling and coordination, and larger batches delay the results. Microbatching also gives you a tumbling window the size of the batch, windowed by processing time, not by event timestamps. A job that needs a larger window has to carry state from one microbatch to the next explicitly.',
+        'Apache Flink periodically takes rolling <span class="term">checkpoints</span> of operator state and writes them to durable storage. Barriers in the message stream trigger the checkpoints, like the boundaries between microbatches, but without forcing one window size. If an operator crashes, it restarts from the latest checkpoint and discards output produced between that checkpoint and the crash. Inside the framework, both approaches give the same exactly-once behavior as a batch job. They stop being enough as soon as output leaves the processor.',
       ],
-      metrics: { offset: 12, dup: 0 },
+      metrics: { dup: 0 },
       scene: {
         nodes: {
           op: { kind: 'worker', x: 0, y: 6, label: 'Stream operator', state: 'down' },
@@ -153,10 +159,12 @@ export default {
       tag: 'problem',
       title: 'Atomic commit revisited',
       body: [
-        'Checkpoints alone break once output has a <b>side effect outside the framework</b>: a database write, an email, a message to an external broker. Restarting a failed task after that side effect already landed makes it happen <b>twice</b>.',
-        'For true exactly-once behavior, every effect — downstream messages, database writes, state changes, and acknowledging the input offset — must happen <b>atomically together</b>, or none at all. This is the same atomic-commit problem as distributed transactions and two-phase commit (Chapter 9). In more restricted environments it <i>can</i> be implemented efficiently, by writing the transaction commit as one atomic single-object write to a fault-tolerant store — used in Google Cloud Dataflow, with similar plans discussed for Kafka.',
+        'Once output leaves the processor, the framework cannot discard it. A write to a database, a message to an external broker, or an email has already happened. Restarting the failed task makes that side effect happen <b>twice</b>. Microbatching or checkpointing alone does not prevent that.',
+        'Exactly-once, when faults happen, means every effect of an event happens if and only if processing succeeds. That includes downstream messages, email and push notifications, database writes, operator state, and moving the input offset forward.',
+        'Those things must all happen, or none of them. That is atomic commit, from distributed transactions (Chapter 9).',
+        'In a narrower setting it can be done efficiently. Google Cloud Dataflow writes the commit as one object in a fault-tolerant store, and a single-object write is easy to make atomic. There are plans to add the same idea to Apache Kafka.',
       ],
-      metrics: { offset: 12, dup: 1 },
+      metrics: { dup: 1 },
       bad: ['dup'],
       scene: {
         nodes: {
@@ -173,17 +181,19 @@ export default {
       tag: 'solution',
       title: 'Idempotence as a lighter-weight fix',
       body: [
-        'An <span class="term">idempotent</span> operation has the same effect no matter how many times it runs: setting a key to a fixed value is idempotent; incrementing a counter is not. A naturally non-idempotent operation can often be made idempotent with extra metadata — e.g. attach each Kafka message’s monotonically increasing offset to a downstream write, so you can tell if that offset was already applied and skip the repeat (Storm’s Trident state uses this idea).',
-        'Relying on idempotence assumes: a restarted task replays the <b>same messages in the same order</b> (a log-based broker provides this), processing is <b>deterministic</b>, and <b>no other node</b> concurrently updates the same value. Failing over between processing nodes may need <b>fencing</b> (Chapter 8’s “leader and the lock”) to stop a node that is thought dead but is actually still alive from interfering.',
+        'Another way to avoid applying a failed attempt twice is <span class="term">idempotence</span>. An idempotent operation can run any number of times and still have the effect of running once. Setting a key to a fixed value is idempotent. Incrementing a counter is not.',
+        'An operation that is not naturally idempotent can often be made so with extra metadata. Every Kafka message has a persistent, increasing offset. Store that offset with the external write, and skip the write if that offset was already applied. Storm’s Trident tracks state the same way.',
+        'This assumes a few things. A restart replays the <b>same messages in the same order</b>, which a log-based broker does. Processing is <b>deterministic</b>, and no other node updates the same value at the same time.',
+        'Failover may also need <b>fencing</b> (Chapter 8, the leader and the lock), so a node that is thought dead but is still alive cannot keep writing. With those limits, idempotent writes can give exactly-once behavior at a small cost.',
       ],
-      metrics: { offset: 12, dup: 0 },
+      metrics: { dup: 0 },
       good: ['dup'],
       scene: {
         nodes: {
-          op: { kind: 'worker', x: 0, y: 6, label: 'Operator', sub: 'offset 12 attached' },
-          db: { kind: 'db', x: 20, y: 6, label: 'External store', sub: 'skips if offset ≤ 12 seen' },
+          op: { kind: 'worker', x: 0, y: 6, label: 'Operator', sub: 'stores the message offset' },
+          db: { kind: 'db', x: 20, y: 6, label: 'External store', sub: 'skip if this offset was written' },
         },
-        links: { a: { from: 'op', to: 'db', label: 'write(value, offset=12)' } },
+        links: { a: { from: 'op', to: 'db', label: 'value + message offset' } },
         flows: [{ link: 'a', kind: 'write', rate: 0.8, bounce: true, backKind: 'res' }],
       },
     },
@@ -192,11 +202,12 @@ export default {
       tag: 'insight',
       title: 'Rebuilding state after a failure',
       body: [
-        'Any stateful operator — windowed counters, averages, histograms, or the join tables above — needs its state recoverable after a crash. Keeping state in a remote, replicated datastore works but a per-message remote query can be slow.',
-        'Better: keep state <b>local</b> to the processor and replicate it periodically, so a failed task’s replacement can read the replicated state and resume with no data loss. Flink periodically snapshots operator state to HDFS; Samza and Kafka Streams replicate state changes to a dedicated, log-compacted Kafka topic — essentially CDC applied to the processor’s own state.',
-        'Sometimes replication is unnecessary: if state is a short-window aggregation, just replay the input events for that window; if it is a local replica of a database maintained via CDC, rebuild it from the log-compacted change stream instead.',
+        'Any operator with state has to recover that state after a failure. Windowed counters, averages, histograms, and the tables used for joins all count.',
+        'A remote replicated datastore works, but a remote query on every message is slow. Keep the state <b>local</b> and replicate it periodically. After a failure, the new task reads that replica and resumes without losing data.',
+        'Flink periodically snapshots operator state and writes the snapshots to durable storage such as HDFS. Samza and Kafka Streams replicate state changes by sending them to a dedicated Kafka topic with log compaction, in the same style as change data capture.',
+        'Sometimes you do not need to replicate the state, because you can rebuild it from the inputs. A short-window aggregation can be fast enough to rebuild by replaying the events in that window. A local copy of a database, maintained by CDC, can be rebuilt from the log-compacted change stream, starting at offset 0.',
       ],
-      metrics: { offset: 12, dup: 0 },
+      metrics: { offset: 0, dup: 0 },
       scene: {
         nodes: {
           op: { kind: 'worker', x: 0, y: 1, label: 'Operator', sub: 'crashed', state: 'down' },
@@ -212,8 +223,8 @@ export default {
       tag: 'recap',
       title: 'Recap: joining and surviving failure in a stream',
       body: [
-        'Three join kinds (stream-stream, stream-table, table-table) all maintain state from one side and query it from the other; cross-stream ordering is undetermined, making naive joins non-deterministic.',
-        'Fault tolerance needs more than restart-and-discard: microbatching/checkpointing handle internal state, atomic commit or idempotence handle external side effects, and local, replicated (or rebuildable) state recovers a crashed operator without reprocessing everything from scratch.',
+        'A stream-stream join, a stream-table join, and a table-table join all keep state from one input and query it from the other. Order across streams is not guaranteed, so the same inputs can join differently on a rerun.',
+        'Inside the framework, microbatching or checkpointing can discard the partial output of a failed attempt and give the same exactly-once effect as a batch job. Output that has already left the processor, such as an email or an external write, needs an atomic commit or an idempotent write. Local state is recovered from a periodic replica, or rebuilt from the input or from a compacted changelog.',
       ],
       compare: {
         head: ['Join type', 'Maintains', 'Queried by'],
@@ -229,7 +240,7 @@ export default {
         answer: 0,
         explain: 'Checkpointing can roll back the processor’s own state, but it cannot un-send an email already delivered to an external system — hence the need for atomic commit or idempotent writes for external effects.',
       },
-      metrics: { offset: 12, dup: 0 },
+      metrics: { offset: 0, dup: 0 },
       scene: {
         nodes: {
           s1: { kind: 'stream', x: 0, y: 1, label: 'Stream A' },

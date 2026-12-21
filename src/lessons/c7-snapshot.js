@@ -16,11 +16,11 @@ export default {
     { id: 'total', label: 'Alice sees total', icon: 'Sigma', unit: '$' },
   ],
   goals: [
-    { text: 'Read skew: Alice’s bank-balance example (Figure 7-6)', step: 2 },
-    { text: 'When read skew matters: backups and analytic/integrity queries', step: 3 },
-    { text: 'Snapshot isolation / MVCC: reading a consistent point-in-time view', step: 4 },
-    { text: 'How PostgreSQL implements it: created_by / deleted_by transaction IDs (Figure 7-7)', step: 5 },
-    { text: 'Visibility rules, indexes under MVCC, and the “repeatable read” naming confusion', step: 7 },
+    { text: 'Read skew: Alice’s bank-balance example (Figure 7-6)', step: 1 },
+    { text: 'When read skew matters: backups and analytic/integrity queries', step: 2 },
+    { text: 'Snapshot isolation / MVCC: reading a consistent point-in-time view', step: 3 },
+    { text: 'How PostgreSQL implements it: created_by / deleted_by transaction IDs (Figure 7-7)', step: 4 },
+    { text: 'Visibility rules, indexes under MVCC, and the “repeatable read” naming confusion', step: 5 },
   ],
   steps: [
     {
@@ -36,18 +36,19 @@ export default {
       scene: {
         timeline: {
           w: 44, span: [0, 10],
-          lanes: [{ id: 'alice', label: 'Alice', kind: 'user' }, { id: 'acc1', label: 'Account 1', kind: 'table' }, { id: 'acc2', label: 'Account 2', kind: 'table' }, { id: 'xfer', label: 'Transfer txn', kind: 'app', tone: 'violet' }],
+          lanes: [{ id: 'xfer', label: 'Transfer', kind: 'app', tone: 'violet' }, { id: 'acc1', label: 'Account 1', kind: 'table' }, { id: 'alice', label: 'Alice', kind: 'user' }, { id: 'acc2', label: 'Account 2', kind: 'table' }],
           items: [
-            { msg: 'select balance', lane: 'alice', to: 'acc2', t: 0.1, t2: 0.9 },
-            { msg: '$500 (old)', lane: 'acc2', to: 'alice', t: 1.6, t2: 2.4, tone: 'green' },
-            { msg: '+100', lane: 'xfer', to: 'acc1', t: 3.1, t2: 3.8 },
-            { msg: '-100', lane: 'xfer', to: 'acc2', t: 4.1, t2: 4.8 },
-            { op: 'commit', lane: 'xfer', t: 5.4, tone: 'violet' },
-            { msg: 'select balance', lane: 'alice', to: 'acc1', t: 6.2, t2: 7 },
-            { msg: '$500 (new!)', lane: 'acc1', to: 'alice', t: 7.7, t2: 8.5, tone: 'red' },
+            { msg: 'read account 1', lane: 'alice', to: 'acc1', t: 0.2, t2: 1.0 },
+            { msg: '$500', lane: 'acc1', to: 'alice', t: 1.8, t2: 2.5 },
+            { msg: '+100', lane: 'xfer', to: 'acc1', t: 3.2, t2: 3.9 },
+            { op: 'now $600', lane: 'acc1', t: 4.8, tone: 'violet' },
+            { op: 'debit account 2', lane: 'xfer', t: 5.8 },
+            { op: 'now $400', lane: 'acc2', t: 6.6, tone: 'red' },
+            { op: 'commit', lane: 'xfer', t: 7.4, tone: 'violet' },
+            { msg: 'read account 2', lane: 'alice', to: 'acc2', t: 8.0, t2: 8.6 },
+            { msg: '$400', lane: 'acc2', to: 'alice', t: 9.0, t2: 9.6, tone: 'red' },
           ],
         },
-        notes: [{ x: 0, y: 14, w: 36, text: 'Alice saw account 1 before +100 landed, and account 2 after -100 left. $100 looks gone.', tone: 'red' }],
       },
     },
     {
@@ -55,8 +56,8 @@ export default {
       tag: 'insight',
       title: 'Backups and analytics cannot shrug this off',
       body: [
-        'For Alice, reloading the page later fixes itself — the $100 reappears. But some processes read over long spans of time and can’t tolerate the inconsistency:',
-        '<b>Backups</b> of a large database can take hours; writes continue meanwhile, so the backup mixes old and new data. Restoring from it makes the inconsistency <b>permanent</b>.',
+        'Alice can refresh the page. What if the two reads are part of a backup?',
+        'A <b>backup</b> that reads tables in separate statements without a shared snapshot or recovery log can preserve the $900 total. Restoring it cannot recover the missing $100 by refreshing.',
         '<b>Analytic queries and integrity checks</b> that scan large parts of the database get nonsensical results if they observe different parts at different points in time.',
       ],
       scene: {
@@ -74,9 +75,9 @@ export default {
       tag: 'solution',
       title: 'Snapshot isolation (MVCC)',
       body: [
-        '<span class="term">Snapshot isolation</span>, also called <span class="term">multiversion concurrency control (MVCC)</span>, is the usual fix: each transaction reads from a <b>consistent snapshot</b> — everything committed at the moment the transaction started. Later changes by other transactions stay invisible to it.',
-        'This is ideal for long-running, read-only work like backups and analytics: the data looks frozen at one instant, which is far easier to reason about.',
-        'Like read committed, writes still use locks to prevent dirty writes — but <b>reads need no locks at all</b>. The core principle: readers never block writers, writers never block readers.',
+        '<span class="term">Snapshot isolation</span> gives the transaction one consistent view of other transactions’ commits, plus its own changes. Alice reads $500 twice, once from each account, even if the transfer commits between queries.',
+        '<span class="term">Multiversion concurrency control (MVCC)</span> is a way to implement that promise. It keeps old versions for readers. The same engine can also implement read committed by choosing a new snapshot for each statement instead of keeping one for the transaction.',
+        'Ordinary snapshot reads need not wait for row writers. Two writers of the same row may still wait or abort. Writers of <i>different</i> rows can both commit and break a shared rule: write skew.',
       ],
       metrics: { acc1: 500, acc2: 500, total: 1000 },
       good: ['total'],
@@ -95,7 +96,7 @@ export default {
       tag: 'technique',
       title: 'Implementing it: transaction IDs on every row',
       body: [
-        'PostgreSQL’s approach (others are similar): every transaction gets a unique, ever-increasing <span class="term">transaction ID</span>. Every row carries a <code>created_by</code> field (the ID that inserted it) and a <code>deleted_by</code> field (the ID that deleted it, or empty).',
+        'In this simplified PostgreSQL model, transaction IDs increase over time. A version records the ID of the writer that inserted it (<code>created_by</code>) and, if applicable, the writer that removed it (<code>deleted_by</code>). IDs alone do not tell you commit order.',
         'A delete just sets <code>deleted_by</code> — the row stays until garbage collection later reclaims it. An <b>update</b> becomes a delete-plus-insert: Figure 7-7 shows transaction 13 deducting $100 from account 2, leaving <i>two</i> rows — an old $500 row marked deleted by 13, and a new $400 row created by 13.',
       ],
       metrics: { acc1: '—', acc2: '—', total: '—' },
@@ -113,8 +114,8 @@ export default {
       tag: 'technique',
       title: 'Visibility rules for a consistent snapshot',
       body: [
-        'At the start of a transaction, the database notes every other in-progress (uncommitted) transaction. A row version is visible to a reader only if: its creator had already committed when the reader started, AND it is not deleted — or its deleter had not yet committed at that time.',
-        'So writes from transactions still in progress, writes from aborted transactions, and writes from transactions that started later are all <b>ignored</b>, no matter when they eventually commit.',
+        'For changes by <b>other</b> transactions, ask two questions at snapshot time: had the creator committed? Had the deleter committed? Only “yes, no” makes the version visible.',
+        'Transaction 12 ignores both changes by 13: the deletion of $500 and the insertion of $400. A writer already running when 12 took its snapshot is also excluded, even if its ID is smaller. Long snapshots delay cleanup of versions they still need.',
       ],
       metrics: { acc1: 500, acc2: 500, total: 1000 },
       good: ['total'],
@@ -138,8 +139,9 @@ export default {
       tag: 'technique',
       title: 'Indexes and B-trees under MVCC',
       body: [
-        'One approach: an index points to <i>all</i> versions of an object, and a query filters out versions not visible to the current transaction; garbage collection later drops old versions and their index entries. PostgreSQL optimizes this when different versions of a row fit on the same disk page.',
-        'CouchDB, Datomic and LMDB instead use <b>append-only / copy-on-write B-trees</b>: a write creates new copies of the modified page and every ancestor page up to the root, leaving untouched pages immutable. Each write creates a new tree root, which <i>is</i> a consistent snapshot — no transaction-ID filtering is needed, though compaction and garbage collection still run in the background.',
+        'One approach: an index points to <i>all</i> versions of an object, and a query filters out versions not visible to the current transaction; garbage collection later drops old versions and their index entries. PostgreSQL can reuse an index entry for some same-page updates that leave indexed columns unchanged.',
+        'CouchDB, Datomic, and LMDB use an append-only B-tree. A write copies the changed page and each ancestor up to the root, and leaves every other page as it was. The new root is the snapshot.',
+        'Later writes cannot change that tree, so a reader does not filter by transaction ID. Compaction still runs in the background.',
       ],
       metrics: { acc1: '—', acc2: '—', total: '—' },
       scene: {
@@ -154,7 +156,7 @@ export default {
           ra: { from: 'r1', to: 'a1' }, rb: { from: 'r1', to: 'b1' },
           r2a: { from: 'r2', to: 'a1', dash: true }, r2b: { from: 'r2', to: 'b2' },
         },
-        notes: [{ x: 0, y: 15, w: 36, text: 'Unaffected page A is shared between both roots; only the changed page is copied.', tone: 'violet' }],
+        notes: [{ x: 0, y: 15, w: 36, text: 'Unaffected page A is shared between both roots; the changed page and its ancestors are copied.', tone: 'violet' }],
       },
     },
     {
@@ -163,13 +165,13 @@ export default {
       title: 'Repeatable read and naming confusion',
       body: [
         'Oracle calls this isolation level <b>serializable</b>. PostgreSQL and MySQL call it <b>repeatable read</b>. The SQL standard predates snapshot isolation and only defines “repeatable read” based on System R’s 1975 isolation levels, which looks superficially similar but is not the same thing.',
-        'Despite several databases claiming to implement “repeatable read”, the guarantees they actually give differ significantly between them — and <b>IBM DB2</b> uses “repeatable read” to mean full serializability. As the book puts it: nobody really knows what repeatable read means.',
+        'IBM DB2 uses “repeatable read” for serializable isolation. When porting code, check what happens to a second read, a conflicting row update and an insert into an empty search range. A matching level name is not enough.',
       ],
-      callout: { kind: 'warn', text: 'Same isolation level, three different database vendors, three different names — plus a name (“repeatable read”) the standard reuses for something else.' },
+      callout: { kind: 'warn', text: 'Oracle calls snapshot isolation serializable. PostgreSQL and MySQL call it repeatable read. IBM DB2 uses repeatable read for serializability.' },
       metrics: { acc1: '—', acc2: '—', total: '—' },
       scene: {
         groups: {
-          names: { x: 0, y: 1, cw: 18, ch: 2.6, dir: 'col', gap: 0.4, label: 'Same mechanism, different names', cells: [
+          names: { x: 0, y: 1, cw: 18, ch: 2.6, dir: 'col', gap: 0.4, label: 'What each label means', cells: [
             { t: 'Oracle → “serializable”', tone: 'red' },
             { t: 'PostgreSQL / MySQL → “repeatable read”', tone: 'amber' },
             { t: 'IBM DB2 → “repeatable read” = true serializability', tone: 'violet' },
@@ -181,26 +183,29 @@ export default {
       short: 'Recap',
       tag: 'recap',
       title: 'Recap: snapshot isolation',
-      body: ['Snapshot isolation fixes read skew by giving every transaction a consistent point-in-time view via multiversioning — but its name varies wildly across databases.'],
+      body: [
+        'Snapshot isolation prevents read skew. Ordinary MVCC reads can use old versions without blocking a writer. That does not prevent write skew.',
+        'Oracle calls this level serializable. PostgreSQL and MySQL call it repeatable read.',
+      ],
       metrics: { acc1: 500, acc2: 500, total: 1000 },
       good: ['total'],
       compare: {
         head: ['Isolation level', 'Fixes', 'Vendor name(s)'],
         rows: [
-          ['Read committed', 'Dirty reads, dirty writes', 'Read committed'],
-          ['Snapshot isolation', '+ read skew (consistent snapshot)', 'Oracle: serializable · Postgres/MySQL: repeatable read'],
+          ['Read committed', 'Dirty reads and dirty writes. Not read skew, lost updates, or write skew', 'Read committed'],
+          ['Snapshot isolation', 'Read skew. Not write skew. Check same-row conflict handling', 'Oracle: serializable. Postgres and MySQL: repeatable read'],
         ],
       },
       quiz: {
-        q: 'Why can PostgreSQL’s snapshot-isolation reader safely ignore an update whose writer committed just after the reader started?',
+        q: 'Why can PostgreSQL’s snapshot-isolation reader safely ignore an update whose writer committed just after the reader took its snapshot?',
         options: [
           'Because the writer used the wrong lock',
-          'Because the visibility rule ignores writes from transactions that started later than the reader',
+        'Because the writer had not committed when the reader took its snapshot',
           'Because garbage collection already deleted the new row',
           'Because PostgreSQL does not support concurrent writers',
         ],
         answer: 1,
-        explain: 'Visibility rule 3: writes from transactions with a later transaction ID than the reader’s are ignored, no matter when they commit — that is what keeps the reader’s snapshot consistent.',
+        explain: 'The writer might have started earlier and still been running, or started later. Either way its commit missed the snapshot. Comparing transaction IDs alone would miss the first case.',
       },
       scene: {
         nodes: {
@@ -208,7 +213,7 @@ export default {
           mvcc: { kind: 'db', x: 14, y: 6, label: 'MVCC storage', sub: 'created_by / deleted_by' },
         },
         links: { a: { from: 'mvcc', to: 'snap' } },
-        notes: [{ x: 24, y: 6, w: 11, text: 'Readers never block writers, writers never block readers.', tone: 'green' }],
+        notes: [{ x: 24, y: 6, w: 11, text: 'Snapshot reads can use older versions while writes proceed.', tone: 'green' }],
       },
     },
   ],

@@ -14,7 +14,7 @@ export default {
     { id: 'load', label: 'Records in reducer', icon: 'Gauge' },
   ],
   goals: [
-    { text: 'Why MapReduce has no indexes — joins mean a full scan', step: 1 },
+    { text: 'When a scan beats repeated index lookups', step: 1 },
     { text: 'Activity events joined with a user-profile dimension table', step: 2 },
     { text: 'Sort-merge join: mappers key by user ID, reducer merges', step: 3 },
     { text: 'GROUP BY and sessionization use the same pattern', step: 5 },
@@ -22,17 +22,17 @@ export default {
   ],
   steps: [
     {
-      short: 'No indexes',
-      tag: 'problem',
-      title: 'MapReduce has no concept of an index',
+      short: 'Scan or seek?',
+      tag: 'setup',
+      title: 'One user lookup or a report on every user?',
       body: [
-        'A join resolves an association — a foreign key, a document reference, a graph edge — whenever code needs records on both sides of it. A database with few records of interest uses an index; MapReduce has none, so it reads every input file: a <span class="term">full table scan</span>.',
-        'That is expensive for single-record lookups, but fine for analytic queries that already need to scan most of the dataset — especially if parallelized across many machines. In batch terms, a join means resolving an association across the whole dataset, not looking up one record.',
+        'Which pages did user 104 visit? An index on user ID can locate just those events. Which pages are popular in each age group? Now we need events for everyone and a date of birth for each visitor.',
+        'Matching rows by equality of a field such as user ID is an <span class="term">equi-join</span>. The plain file inputs here have no lookup index. A <span class="term">full scan</span> reads every record, a reasonable trade when the report needs most of them and workers can read in parallel.',
       ],
       scene: {
         nodes: {
           q: { kind: 'user', x: 0, y: 5, label: 'Point lookup', sub: 'one user' },
-          idx: { kind: 'index', x: 12, y: 5, label: 'Index', sub: 'O(log n)', state: 'focus' },
+          idx: { kind: 'index', x: 12, y: 5, label: 'Index', sub: 'few records', state: 'focus' },
           b: { kind: 'batch', x: 0, y: 13, label: 'Batch job', sub: 'all users' },
           scan: { kind: 'disk', x: 12, y: 13, label: 'Full scan', sub: 'every record', state: 'hot' },
         },
@@ -45,9 +45,11 @@ export default {
       tag: 'setup',
       title: 'Example: clickstream joined with a user table',
       body: [
-        'A log of <span class="term">activity events</span> (clickstream) records only the user ID per event — embedding full profile data in every event would be wasteful. The user database holds email and date of birth. Joining them lets an analysis ask, e.g., which pages are popular with which age groups.',
-        'Querying the user database remotely for every event would be far too slow (round-trip time dominates, caching is unpredictable, and parallel queries overload the database) — and it makes the job non-deterministic, since the remote data can change mid-run.',
-        'Better: extract a copy of the user database (an ETL step) into the same HDFS as the activity log, and let MapReduce bring the related records together.',
+        'Figure 10-2 is the running example. One input is a log of <span class="term">activity events</span> (clickstream): what a logged-in user did on the site. Each event carries a user ID, not the profile.',
+        'The other input is the user database: user ID, email, and date of birth. In a star schema the events are the fact table and the users are a dimension.',
+        'An analysis might ask which pages are popular with which age groups. Copying the whole profile into every event would be wasteful, so the events have to be joined to the profile. Querying the user database over the network for every event is possible and usually too slow.',
+        'Throughput is capped by the round trip, a local cache depends on how the user IDs are spread, and many parallel queries can overwhelm the database. The job also becomes non-deterministic, because the remote rows can change during the run.',
+        'Copy the user database into the same distributed filesystem as the event log. An ETL extract from a backup is one way. You then have two sets of HDFS files, and MapReduce can bring the matching records to one place.',
       ],
       scene: {
         nodes: {
@@ -65,22 +67,25 @@ export default {
       tag: 'technique',
       title: 'Sort-merge join on user ID',
       body: [
-        'One set of mappers reads activity events and emits <code>user_id → event</code>; another reads the user table and emits <code>user_id → date_of_birth</code>. Partitioning and sorting by key puts every event and the matching user record adjacent in the same reducer.',
-        'A <span class="term">secondary sort</span> can guarantee the reducer sees the user-database record first, then the events in order. The reducer remembers the date of birth in a local variable and emits (url, age) pairs while iterating the rest.',
-        'Because mapper output is sorted by key and reducers merge sorted lists from both sides, this is called a <span class="term">sort-merge join</span>. Each reducer only ever holds one user record in memory, and never makes a network request mid-join.',
+        'The map function’s job is to pull a key and a value out of each record. Here the key is the user ID. One set of mappers reads activity events and emits <code>user_id → event</code>.',
+        'Another reads the user database and emits <code>user_id → date_of_birth</code>. In Figure 10-3, user 104 loaded <code>/x</code> and <code>/z</code>, and the profile says the date of birth is 1989-01-30.',
+        'Partition and group by <code>user_id</code> alone. For the <span class="term">secondary sort</span>, order by <code>(user_id, kind, timestamp)</code>, with profiles before events. If you hash the whole tuple, the profile and its clicks could land on different machines.',
+        'The reducer merges the sorted inputs and gets one call for 104. It saves the single profile’s birth date, then emits the URL and age at each visit as it reads /x and /z. There is no per-click database request.',
+        'This <span class="term">sort-merge join</span> assumes one profile per user. For an inner join, a group containing only events produces no matches. Never reuse the previous user’s profile.',
       ],
       metrics: { load: 3 },
       scene: {
         nodes: {
-          ma: { kind: 'worker', x: 0, y: 0, label: 'Activity mapper', sub: 'emit uid → event' },
-          mu: { kind: 'worker', x: 0, y: 9, label: 'User mapper', sub: 'emit uid → dob' },
-          r: { kind: 'worker', x: 20, y: 4, label: 'Reducer', sub: 'uid = 104' },
+          ma: { kind: 'worker', x: 0, y: 0, label: 'Activity mapper', sub: '104 → /x, 104 → /z' },
+          mu: { kind: 'worker', x: 0, y: 9, label: 'User mapper', sub: '104 → dob 1989-01-30' },
+          r: { kind: 'worker', x: 18, y: 4, label: 'Reducer', sub: 'key 104 meets here' },
         },
         groups: {
-          merged: { x: 32, y: 1, label: 'merged, sorted by uid', dir: 'col', cw: 18, cells: [{ t: '104 → dob: 1989', tone: 'violet', mark: 'hit' }, '104 → url: /x', '104 → url: /z'] },
+          merged: { x: 30, y: 1, label: 'reducer input for 104', dir: 'col', cw: 16, cells: [{ t: 'dob 1989-01-30', tone: 'violet', mark: 'hit', sub: 'secondary sort: first' }, { t: 'url /x', tone: 'amber' }, { t: 'url /z', tone: 'amber' }] },
         },
         links: { a: { from: 'ma', to: 'r' }, b: { from: 'mu', to: 'r' }, c: { from: 'r', to: 'merged' } },
         flows: [{ link: 'a', kind: 'event', rate: 1 }, { link: 'b', kind: 'event', rate: 1 }, { link: 'c', kind: 'write', rate: 1 }],
+        notes: [{ x: 0, y: 15, w: 28, text: 'Same key, one reducer. The profile row is sorted ahead of the events.' }],
       },
     },
     {
@@ -88,8 +93,9 @@ export default {
       tag: 'insight',
       title: 'Mappers “send messages” to reducers',
       body: [
-        'Think of a mapper’s key as a destination address: all key-value pairs with the same key are delivered to the same reduce call, wherever it runs. This separates the <b>physical</b> concern (getting data to the right machine) from the <b>application</b> concern (processing it once it is there) — unlike typical database code, where a fetch is buried deep inside application logic.',
-        'Because MapReduce owns all network communication, it also shields your code from partial failures: a crashed node’s tasks are simply retried, transparently.',
+        'A mapper’s key is a destination address. Every key-value pair with that key is delivered to the same reduce call, wherever it runs. The key is an arbitrary string, not an IP address and a port.',
+        'The framework does the physical work of getting data onto the right machine. Your code does the application work once the records are there. In typical database code, the fetch sits deep inside the application.',
+        'The framework can retry a failed task, so the join code need not reconnect to each mapper. A retry can execute that code again: writing a result file through the framework is safer than calling an external billing API.',
       ],
       scene: {
         nodes: {
@@ -106,8 +112,10 @@ export default {
       tag: 'technique',
       title: 'GROUP BY and sessionization use the same pattern',
       body: [
-        'SQL’s <code>GROUP BY</code> is the same idea: mappers emit the grouping key, partitioning and sorting bring every record in a group to one reducer, which then aggregates — <code>COUNT(*)</code>, <code>SUM(field)</code>, top-k, etc. Grouping and joining look almost identical on top of MapReduce.',
-        '<span class="term">Sessionization</span> groups activity events by session cookie or user ID to reconstruct the sequence of actions a user took — scattered across many web servers’ log files — useful for A/B testing or evaluating a marketing campaign.',
+        'SQL <code>GROUP BY</code> is the same pattern. Mappers emit the grouping key. Partitioning and sorting bring every record with that key to one reducer.',
+        'The reducer then aggregates: <code>COUNT(*)</code>, <code>SUM(field)</code>, or the top k by some ranking. On top of MapReduce, grouping and joining look almost the same.',
+        'For <span class="term">sessionization</span>, gather events from different servers by session ID and order them by timestamp. If all you have is user ID, define a boundary such as 30 minutes of inactivity. One user can have several sessions; one reducer can process many users.',
+        'The result can answer an A/B test — did the new page lead to more purchases? — or whether a marketing activity was worth doing.',
       ],
       metrics: { load: 4 },
       scene: {
@@ -125,50 +133,64 @@ export default {
       tag: 'tradeoff',
       title: 'Handling skew: linchpin objects',
       body: [
-        'Bringing everything for one key to one reducer breaks down when a key has a disproportionate amount of data — a <span class="term">linchpin object</span>, e.g. a celebrity with millions of followers. One overloaded reducer delays the whole job, since downstream jobs wait for every reducer to finish.',
-        'Fix for joins: for the skewed input, route a linchpin’s records to a <i>random</i> reducer instead of a fixed hash; for the other join input, send that linchpin’s matching records to <i>all</i> reducers. Pig/Hive call this a <b>skew join</b>, Crunch a <b>sharded join</b>.',
-        'Fix for grouping: do it in two MapReduce stages — stage 1 sends skewed-key records to random reducers and partially aggregates; stage 2 combines those partial aggregates into one final value per key.',
+        'Bringing every record for one key to one reducer breaks when that key is huge. In a social network most people have at most a few hundred connections, but a celebrity may have many millions of followers. The book calls such a record a <span class="term">linchpin object</span>.',
+        'Replies to something they posted, all sent to one reducer, are <span class="term">skew</span>: that reducer has far more records than the others. A job is finished only when every task is finished, so the next job waits for the slow reducer.',
+        'For a <b>skew join</b>, send each celebrity reply to exactly one randomly chosen reducer. Copy the celebrity’s profile to every participating reducer. Splitting both inputs independently would lose matches; copying both would duplicate them. Other users keep their usual routing.',
+        'For a <b>grouping</b>, spread the replies out and combine partial results in a second job. This works when the partial results can be merged. Add partial counts directly. For an average, carry a sum and count per shard, not just the average.',
       ],
       scene: {
         nodes: {
-          celeb: { kind: 'user', x: 0, y: 7, label: 'Celebrity', sub: 'linchpin', tags: [{ text: 'millions of replies', tone: 'red' }] },
-          r1: { kind: 'worker', x: 18, y: 0, label: 'Reducer 1', state: 'hot', load: 0.95 },
-          r2: { kind: 'worker', x: 18, y: 8, label: 'Reducer 2', load: 0.3 },
-          r3: { kind: 'worker', x: 18, y: 16, label: 'Reducer 3', load: 0.3 },
+          hot: { kind: 'log', x: 0, y: 0, label: 'Celebrity replies', sub: 'skewed input', tags: [{ text: 'millions', tone: 'red' }] },
+          prof: { kind: 'table', x: 0, y: 10, label: 'Profile row', sub: 'other join input' },
+          r1: { kind: 'worker', x: 20, y: 0, label: 'Reducer A' },
+          r2: { kind: 'worker', x: 20, y: 6, label: 'Reducer B' },
+          r3: { kind: 'worker', x: 20, y: 12, label: 'Reducer C' },
         },
-        links: { a: { from: 'celeb', to: 'r1', dash: true }, b: { from: 'celeb', to: 'r2' }, c: { from: 'celeb', to: 'r3' } },
-        flows: [{ link: 'b', kind: 'event', rate: 2 }, { link: 'c', kind: 'event', rate: 2 }],
-        notes: [{ x: 0, y: 20, w: 34, text: 'Skewed input → random reducer; the other input → broadcast to all reducers.' }],
+        links: {
+          a: { from: 'hot', to: 'r1', label: 'random' },
+          b: { from: 'hot', to: 'r2', label: 'random' },
+          c: { from: 'hot', to: 'r3', label: 'random' },
+          d: { from: 'prof', to: 'r1', label: 'copy' },
+          e: { from: 'prof', to: 'r2', label: 'copy' },
+          f: { from: 'prof', to: 'r3', label: 'copy' },
+        },
+        flows: [{ link: 'a', kind: 'event', rate: 1 }, { link: 'b', kind: 'event', rate: 1 }, { link: 'd', kind: 'read', rate: 1 }, { link: 'e', kind: 'read', rate: 1 }, { link: 'f', kind: 'read', rate: 1 }],
+        notes: [{ x: 0, y: 16, w: 34, text: 'One destination per reply. One copy of the matching profile at every destination.' }],
       },
     },
     {
       short: 'Recap',
       tag: 'recap',
       title: 'Recap: reduce-side joins bring data together by key',
-      body: ['Mappers extract keys, the shuffle brings matching records together, and the reducer does simple, single-threaded logic — joins and GROUP BY are the same mechanism, with skew handling needed when keys are unevenly popular.'],
+      body: [
+        'Mappers emit a key. The shuffle delivers every record for that key to one reducer, which then runs ordinary single-threaded logic.',
+        'A sort-merge join and a GROUP BY are the same mechanism. A linchpin key needs a different routing, or one reducer holds the whole hot group.',
+      ],
       compare: {
         head: ['', 'Sort-merge join', 'GROUP BY / sessionization'],
         rows: [
           ['Mapper emits', 'join key → record', 'grouping key → record'],
-          ['Reducer sees', 'merged records from both sides', 'all records in one group'],
+          ['Reducer sees', 'both sides, user row first', 'all records in one group'],
           ['Breaks when', 'a linchpin key is huge (skew)', 'a linchpin key is huge (skew)'],
-          ['Fix', 'random-route + broadcast', 'two-stage partial aggregation'],
+          ['Fix', 'random-route + copy other side', 'two-stage partial aggregation'],
         ],
       },
       quiz: {
-        q: 'Why can the reducer in a sort-merge join hold just one user record in memory at a time?',
+        q: 'With one profile per user, why can this reducer stream events without buffering them?',
         options: ['Because the secondary sort guarantees the user record arrives before that user’s events, in order', 'Because reducers cache every user record from the whole job', 'Because MapReduce queries the user database directly'],
         answer: 0,
         explain: 'The framework’s sort (with an optional secondary sort) delivers the dimension record first, so the reducer remembers it in a variable while streaming through the matching events — no random-access network calls needed.',
       },
       scene: {
         nodes: {
-          ma: { kind: 'worker', x: 0, y: 0, label: 'Mapper A' }, mu: { kind: 'worker', x: 0, y: 9, label: 'Mapper B' },
-          r: { kind: 'worker', x: 20, y: 4, label: 'Reducer', sub: 'one key at a time' },
-          out: { kind: 'file', x: 36, y: 4, label: 'Joined output' },
+          ma: { kind: 'worker', x: 0, y: 0, label: 'Events for 104', sub: '/x and /z' },
+          mu: { kind: 'worker', x: 0, y: 9, label: 'User 104', sub: 'dob 1989-01-30' },
+          r: { kind: 'worker', x: 18, y: 4, label: 'Reducer', sub: 'key 104' },
+          out: { kind: 'file', x: 32, y: 4, label: 'url, age' },
         },
         links: { a: { from: 'ma', to: 'r' }, b: { from: 'mu', to: 'r' }, c: { from: 'r', to: 'out' } },
         flows: [{ link: 'a', kind: 'event', rate: 1 }, { link: 'b', kind: 'event', rate: 1 }, { link: 'c', kind: 'write', rate: 1 }],
+        notes: [{ x: 0, y: 14, w: 30, text: 'Key 104 meets here. The profile is sorted ahead of the two events.' }],
       },
     },
   ],

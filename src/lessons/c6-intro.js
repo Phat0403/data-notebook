@@ -37,10 +37,10 @@ export default {
       tag: 'problem',
       title: 'Replication alone is not enough',
       body: [
-        'Chapter 5 kept <b>copies of the same data</b> on several nodes. Every replica still holds the whole dataset.',
-        'For very large datasets or very high query throughput, we must also <b>break the data up</b> into pieces called <span class="term">partitions</span>.',
+        'Your order history has grown to 6 TB. Can three machines with 4 TB each hold it if each keeps a full copy?',
+        'No. Each needs 6 TB. Instead, divide the orders into three 2 TB <span class="term">partitions</span> and place one on each machine. That solves the space problem, but each order now has only one copy.',
       ],
-      callout: { kind: 'warn', text: 'Not to be confused with network partitions (netsplits), a kind of fault covered in Chapter 8. Here, partitioning means deliberately splitting a database into smaller ones.' },
+      callout: { kind: 'warn', text: 'This is not a network partition (a netsplit). That fault is in Chapter 8. Here, partitioning means deliberately splitting one database into smaller ones.' },
       metrics: { parts: 1, nodes: 3, copies: 3 },
       scene: {
         nodes: {
@@ -50,16 +50,16 @@ export default {
         },
         links: { ab: { from: 'a', to: 'b' }, bc: { from: 'b', to: 'c' } },
         flows: [{ link: 'ab', kind: 'repl', rate: 1 }, { link: 'bc', kind: 'repl', rate: 1 }],
-        notes: [{ x: 4, y: 11, w: 18, text: 'Every replica must store and serve the whole dataset.', tone: 'red' }],
+        notes: [{ x: 4, y: 11, w: 18, text: 'Full copies would need 6 TB per node.', tone: 'red' }],
       },
     },
     {
       short: 'Many names',
       tag: 'setup',
-      title: 'Terminological confusion',
+      title: 'What does your database call a partition?',
       body: [
-        'Every system has its own word for a partition. They all mean the same thing: a piece of the dataset.',
-        'The book sticks with <b>partition</b>, the most established term.',
+        'Each product has its own name for the same idea: one piece of the dataset.',
+        'The book uses <b>partition</b>. That is the most established term.',
       ],
       compare: {
         head: ['System', 'Name for a partition'],
@@ -71,7 +71,7 @@ export default {
           ['Couchbase', '<span class="term">vBucket</span>'],
         ],
       },
-      metrics: { parts: 4, nodes: null, copies: null },
+      metrics: { parts: null, nodes: null, copies: null },
       scene: {
         nodes: {
           p: { kind: 'db', x: 14, y: 8, label: 'Partition', size: 'lg', icon: 'Box' },
@@ -92,10 +92,10 @@ export default {
       tag: 'solution',
       title: 'Partitioning buys scalability',
       body: [
-        'Each record (row, document) belongs to <b>exactly one</b> partition, and each partition is effectively a small database of its own.',
-        'Partitions can sit on different nodes of a <span class="term">shared-nothing</span> cluster, so data spreads across many disks and query load across many processors. Single-partition queries run independently on each node, so throughput grows with nodes.',
+        'Each record, row, or document belongs to <b>exactly one</b> partition. Each partition is a small database of its own.',
+        'Put partitions on different nodes of a <span class="term">shared-nothing</span> cluster: each node uses its own CPUs, memory, and disks. Data then spreads across many disks, and query load spreads across many processors.',
+        'Lookups for different orders can run independently if they hit different nodes. A revenue total across all orders needs work on every partition and a final sum. Adding nodes does not remove that coordination.',
       ],
-      callout: { kind: 'tip', text: 'Large, complex queries can also be parallelized across nodes, but that is significantly harder (see the last lesson).' },
       metrics: { parts: 3, nodes: 3, copies: 1 },
       scene: {
         nodes: {
@@ -113,8 +113,8 @@ export default {
       tag: 'insight',
       title: 'An old idea, rediscovered',
       body: [
-        'Partitioned databases were pioneered in the 1980s by <b>Teradata</b> and <b>Tandem NonStop SQL</b>, then rediscovered by NoSQL databases and Hadoop-based data warehouses.',
-        'Some systems serve transactional workloads, others analytics. That changes how they are tuned, but the fundamentals of partitioning are the same for both.',
+        'Teradata and Tandem NonStop SQL partitioned databases in the 1980s. NoSQL databases and Hadoop data warehouses later picked the idea up again.',
+        'Some of these systems are built for transactions, and others for analytics. Tuning differs. The partitioning basics are the same.',
       ],
       metrics: { parts: null, nodes: null, copies: null },
       scene: {
@@ -124,7 +124,7 @@ export default {
           h: { kind: 'batch', x: 28, y: 4, label: 'Hadoop DW', sub: 'analytics' },
         },
         links: { a: { from: 't', to: 'n', dash: true }, b: { from: 'n', to: 'h', dash: true } },
-        notes: [{ x: 4, y: 10, w: 22, text: 'Roadmap: partitioning schemes → secondary indexes → rebalancing → request routing and query execution.' }],
+        notes: [{ x: 4, y: 10, w: 22, text: 'Next: key schemes, secondary indexes, rebalancing, then request routing.' }],
       },
     },
     {
@@ -132,8 +132,8 @@ export default {
       tag: 'technique',
       title: 'Partitioning is combined with replication',
       body: [
-        'Usually, copies of every partition are stored on several nodes for fault tolerance. A record belongs to one partition, yet may be stored on several different nodes.',
-        'A node may also hold more than one partition.',
+        'Copies of each partition usually sit on several nodes, so a node failure does not lose the partition. The record still belongs to one partition. It may be stored on several nodes.',
+        'One node can also store more than one partition.',
       ],
       metrics: { parts: 4, nodes: 4, copies: 3 },
       scene: {
@@ -151,10 +151,11 @@ export default {
     {
       short: 'Figure 6-1',
       tag: 'solution',
-      title: 'Every node leads some partitions and follows others',
+      title: 'Leadership belongs to a partition',
       body: [
-        'With leader-based replication, each partition’s leader is assigned to one node and its followers to others. A write to partition 4 goes to Node 4, which streams it to the followers on Nodes 2 and 3.',
-        'Everything from Chapter 5 applies equally to replicating partitions. The partitioning scheme is mostly independent of the replication scheme, so the rest of the chapter ignores replication.',
+        'Is node 4 a leader or a follower? Both. In this layout it leads P4 but follows P1 and P3. Other layouts may give a node several leaders or none.',
+        'A write to partition 4 goes to its leader on node 4. Node 4 streams that write to the followers on nodes 2 and 3.',
+        'Chapter 5 applies to each partition. The partitioning scheme and the replication scheme are mostly independent. The rest of this chapter ignores replication.',
       ],
       metrics: { parts: 4, nodes: 4, copies: 3 },
       scene: {
@@ -173,11 +174,11 @@ export default {
       tag: 'problem',
       title: 'The goal: even spread, no hot spots',
       body: [
-        'In theory, ten fairly loaded nodes handle ten times the data and throughput of one. If some partitions get more data or queries, the partitioning is <span class="term">skewed</span>.',
-        'In the extreme, all load lands on one partition: nine of ten nodes sit idle. A partition with disproportionately high load is a <span class="term">hot spot</span>.',
+        'Suppose each of three nodes holds 2 TB, but every lookup hits node B. Disk usage looks balanced. Requests still queue behind one busy processor.',
+        'This imbalance is <span class="term">skew</span>. Compare bytes, requests per second and time spent serving them per partition. Equal request counts can hide expensive queries.',
+        'A partition with a disproportionate share of the load is a <span class="term">hot spot</span>.',
       ],
       metrics: { parts: 3, nodes: 3, copies: 1 },
-      bad: ['parts'],
       scene: {
         nodes: {
           c: { kind: 'client', x: 14, y: 0, label: 'Queries' },
@@ -194,8 +195,8 @@ export default {
       tag: 'tradeoff',
       title: 'Why not assign records randomly?',
       body: [
-        'Random assignment spreads data evenly, but then you cannot know where a particular item lives: every read must query <b>all</b> nodes in parallel.',
-        'We can do better. Assume a simple key-value model where records are always accessed by primary key, like looking up an encyclopedia entry by its title.',
+        'A fresh random choice for each new record tends to balance record counts. Without a directory of those choices, a lookup may have to search every node. A repeatable rule lets the reader work out the destination from the key.',
+        'There is a better approach for a key-value store, where every access uses the primary key. A paper encyclopedia works the same way: you find an entry by its title, because the volumes are sorted.',
       ],
       metrics: { parts: 3, nodes: 3, copies: 1 },
       scene: {
@@ -213,13 +214,13 @@ export default {
       short: 'Recap',
       tag: 'recap',
       title: 'Recap: partitions and replicas',
-      body: ['Partitioning splits data so that load spreads across nodes. Replication copies each partition for fault tolerance. The two choices are mostly independent.'],
+      body: ['Partitioning puts different data on different nodes so the load can spread. Replication stores copies of each partition for fault tolerance. You choose the two schemes mostly independently.'],
       compare: {
         head: ['', 'Replication', 'Partitioning'],
         rows: [
           ['What it does', 'Same data on many nodes', 'Different data on different nodes'],
-          ['Main goal', 'Fault tolerance, read scaling', 'Scalability of data and load'],
-          ['Combined', 'Each partition has replicas', 'Node = leader for some, follower for others'],
+          ['Main goal', 'Fault tolerance, and read scaling', 'Scale data and query load'],
+          ['Combined', 'Each partition has replicas', 'A node leads some partitions and follows others'],
         ],
       },
       quiz: {

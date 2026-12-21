@@ -27,8 +27,8 @@ export default {
       tag: 'setup',
       title: 'Simpler schema languages, wide adoption',
       body: [
-        'Thrift, Protocol Buffers and Avro schemas are far simpler than XML Schema or JSON Schema, which support deep validation rules (“this string must match this regex”, “this integer must be 0–100”). That simplicity is why they are easy to implement, and why they now support a wide range of languages.',
-        'This is not a new idea: it shares a lot with <span class="term">ASN.1</span>, a schema language standardized in 1984, still used today to encode SSL certificates via its DER binary format. ASN.1 evolves via tag numbers, much like Protobuf and Thrift — but it is notoriously complex and badly documented, so not a good pick for new work.',
+        'Thrift, Protocol Buffers, and Avro schemas are much simpler than XML Schema or JSON Schema. Those can require a string to match a regex, or an integer to be between 0 and 100. The simpler languages are easier to implement. They now run in a wide range of programming languages.',
+        'The idea is old. <span class="term">ASN.1</span> was standardized in 1984. Its DER encoding is still used for SSL certificates. It evolves with tag numbers, like Protobuf and Thrift. It is complex and badly documented, so it is a poor choice for new work.',
       ],
       metrics: { age: null },
       scene: {
@@ -44,8 +44,8 @@ export default {
       tag: 'insight',
       title: 'What a schema buys you',
       body: [
-        '<b>Compactness</b>: field names can be omitted entirely. <b>Documentation</b>: the schema stays accurate, because decoding depends on it — unlike hand-maintained docs that drift from reality. <b>Compatibility checking</b>: a schema registry lets you check forward/backward compatibility of a change <i>before</i> you deploy it. <b>Compile-time type checking</b>: in statically typed languages, generated code catches mistakes at compile time.',
-        'Net effect: schema evolution gives you the flexibility people like about schema-on-read databases, plus stronger guarantees and better tooling.',
+        '<b>Compactness.</b> Field names can be left out of the bytes. <b>Documentation.</b> Decoding needs the schema, so the schema stays up to date. Hand-written docs drift. <b>Compatibility checks.</b> A database of schemas lets you check both directions before you deploy.',
+        '<b>Compile-time checks.</b> In a statically typed language, generated code catches mistakes at compile time. Together, schema evolution gives you the same flexibility as a schema-on-read database, with stronger guarantees and better tools.',
       ],
       metrics: { age: null },
       scene: {
@@ -62,18 +62,24 @@ export default {
       tag: 'technique',
       title: 'Data flow through databases',
       body: [
-        'In a database, the process <b>writing</b> encodes the data, the process <b>reading</b> decodes it. With a single process, the “reader” may just be a later run of the same program — storing something in the database is like <b>sending a message to your future self</b>, so backward compatibility is clearly required.',
-        'In practice several processes usually access the same database at once — multiple services, or several instances of one service during a rolling upgrade. So some instances run newer code, some older, and values written by new code will be read by old code: <b>forward</b> compatibility is needed too.',
+        'In a database, the process that <b>writes</b> encodes the data. The process that <b>reads</b> decodes it. With one process, the reader is a later run of the same program. Storing a row is like <b>sending a message to your future self</b>. That needs backward compatibility: new code must read what old code wrote.',
+        'Usually several processes use the database at once. They may be different services, or several copies of one service in a rolling upgrade. Some run newer code and some run older code. New code can write a value that old code then reads. That needs forward compatibility too.',
       ],
-      metrics: { age: 5 },
+      metrics: { age: null },
       scene: {
         nodes: {
-          past: { kind: 'app', x: 0, y: 4, label: 'You, 5 years ago', sub: 'v1 code' },
-          db: { kind: 'db', x: 16, y: 4, label: 'Database' },
-          now: { kind: 'app', x: 32, y: 4, label: 'You, today', sub: 'v9 code', tone: 'green' },
+          v1: { kind: 'app', x: 0, y: 2, label: 'Older code', sub: 'still deployed' },
+          v2: { kind: 'app', x: 0, y: 11, label: 'Newer code', sub: 'rolling upgrade', tone: 'green' },
+          db: { kind: 'db', x: 18, y: 6, label: 'Database' },
         },
-        links: { w: { from: 'past', to: 'db' }, r: { from: 'db', to: 'now' } },
-        flows: [{ link: 'w', kind: 'write', rate: 0.6 }, { link: 'r', kind: 'read', rate: 0.6 }],
+        links: {
+          wOld: { from: 'v1', to: 'db' },
+          wNew: { from: 'v2', to: 'db' },
+          back: { from: 'db', to: 'v2', label: 'backward', curve: 0.35 },
+          fwd: { from: 'db', to: 'v1', label: 'forward', curve: -0.35 },
+        },
+        flows: [{ link: 'wNew', kind: 'write', rate: 0.5 }, { link: 'fwd', kind: 'read', rate: 0.7 }],
+        notes: [{ x: 24, y: 8, w: 10, text: 'New code must also read rows an older version wrote.', tone: 'green' }],
       },
     },
     {
@@ -81,11 +87,12 @@ export default {
       tag: 'problem',
       title: 'The read-modify-write trap (Figure 4-7)',
       body: [
-        'New code writes a record including a new field, <code>photoURL</code>. An <b>old</b> version of the code — which doesn’t know about <code>photoURL</code> — reads that record into a model object, changes one unrelated field, and writes it back. If the old code’s model object has no slot for <code>photoURL</code>, that field is silently <b>lost</b> on write-back.',
-        'The encoding formats discussed earlier (Thrift, Protobuf, Avro) support preserving unknown fields at the <i>wire</i> level — but the application still has to be careful not to drop them when it decodes into model objects and later re-encodes.',
+        'A v2 server saves a profile with <code>photoURL</code>. A v1 server reads just the fields it knows, changes the name and replaces the entire record. The name is correct, but the photo is gone.',
+        'The old reader could decode the record. That did not guarantee a safe <b>round trip</b>. Update only the fields you own or preserve unknown fields through every conversion.',
+        'Test this path with a v2 write → v1 edit → v2 read. Assert that the original photo URL survives.',
       ],
-      callout: { kind: 'warn', text: 'Preserving unknown fields is an encoding-format feature, but losing them is usually an application-level bug — the model object just has nowhere to put what it doesn’t recognize.' },
-      metrics: { age: 5 },
+      callout: { kind: 'warn', text: 'The encoding can keep unknown fields. Decoding into model objects and writing them back can still drop a field the model has no slot for. You only have to be aware of it.' },
+      metrics: { age: null },
       scene: {
         groups: {
           before: { x: 0, y: 1, label: 'written by new code', dir: 'col', cw: 20, tone: 'green', cells: ['userName: "Martin"', 'favoriteNumber: 1337', 'interests: ["hacking"]', { t: 'photoURL: "http://…"', mark: 'new' }] },
@@ -100,18 +107,19 @@ export default {
       tag: 'insight',
       title: '“Data outlives code”',
       body: [
-        'A single database can hold values written five milliseconds ago next to values written five years ago, in their <b>original</b> encoding — unless you explicitly rewrite them. A whole application can be redeployed in minutes; migrating a large dataset to a new schema is expensive, so most databases avoid it.',
-        'Most relational databases let you add a nullable column without rewriting existing rows — missing values are filled with <code>null</code> at read time (MySQL is a notable exception: it often rewrites the whole table anyway). LinkedIn’s Espresso document database stores data as Avro specifically to lean on Avro’s schema-evolution rules for this.',
+        'After a deployment, a reader may see a row written seconds ago next to one written years ago. Keep a way to interpret both. Rewriting all stored data can take much longer than replacing the application.',
+        'Adding a column with a null default can be a metadata-only change. The reader supplies null for existing rows. A backfill that writes actual values is a separate operation.',
+        'The book describes versions of MySQL that copied the table. Check the engine, version and operation before assuming a migration will be instant.',
       ],
       metrics: { age: 5 },
       scene: {
         groups: {
           table: {
             x: 0, y: 1, label: 'users table, mixed eras', dir: 'col', cw: 26, tone: 'violet',
-            cells: ['row from 2021 — no "bio" column at write time', 'row from 2024 — has "bio"', { t: 'row from today — has "bio" + "pronouns"', mark: 'new' }],
+            cells: ['written 5 years ago — original bytes', 'written 5 milliseconds ago — current schema'],
           },
         },
-        notes: [{ x: 0, y: 7.5, w: 26, text: 'Reading the 2021 row fills bio (and pronouns) with null — no rewrite needed.', tone: 'violet' }],
+        notes: [{ x: 0, y: 7.5, w: 28, text: 'A new column with a null default is not rewritten onto the old row. A read fills in null.', tone: 'violet' }],
       },
     },
     {
@@ -119,8 +127,8 @@ export default {
       tag: 'technique',
       title: 'Archival storage: rewrite once, consistently',
       body: [
-        'A snapshot of the database — for backup, or for loading into a data warehouse — is typically encoded with the <b>latest</b> schema, even though the live database mixes many historical schema versions. Since you’re copying the data anyway, you might as well make the copy consistent.',
-        'Because the dump is written once and then immutable, a format like an Avro <b>object container file</b> is a great fit; it’s also a natural point to switch to an analytics-friendly, column-oriented format such as <span class="term">Parquet</span> (Chapter 10 covers this in more depth).',
+        'A snapshot for backup, or for a data warehouse, is usually encoded with the <b>latest</b> schema. The live database may still mix older versions. You are copying the data anyway, so the copy can be consistent.',
+        'The dump is written once and then does not change. An Avro <b>object container file</b> fits that. It is also a good moment to store a column-oriented copy such as <span class="term">Parquet</span>. Chapter 10 goes further.',
       ],
       metrics: { age: 5 },
       scene: {
@@ -138,7 +146,7 @@ export default {
       tag: 'recap',
       title: 'Recap: schemas pay for themselves',
       body: [
-        'Schema-driven binary encodings are compact, self-documenting and compile-time-checkable. In databases, both compatibility directions matter because data persists far longer than any one version of your code — so unknown fields must be preserved, not silently dropped.',
+        'Schema-driven binary encodings are compact. The schema documents the data, and static languages can check types at compile time. In a database, both directions matter because the data outlives any one version of the code. Unknown fields have to be kept. A later write must not drop them.',
       ],
       compare: {
         head: ['Compatibility need', 'Why'],
@@ -149,10 +157,10 @@ export default {
         ],
       },
       quiz: {
-        q: 'Why do most relational databases avoid rewriting existing rows when you add a new nullable column?',
-        options: ['Rewriting a large table is expensive, and the schema evolution rules let old rows just read as null for the new column', 'SQL forbids adding columns to populated tables', 'Because the new column must first be encoded as Avro'],
+        q: 'Why do most relational databases avoid rewriting existing rows when you add a column with a null default?',
+        options: ['Rewriting a large table is expensive, and a read fills the missing column with null', 'SQL forbids adding columns to populated tables', 'Because the new column must first be encoded as Avro'],
         answer: 0,
-        explain: 'Adding a nullable column is cheap specifically because old rows don’t need to be touched — they simply decode the missing column as null. MySQL is the noted exception that rewrites anyway.',
+        explain: 'The engine can supply null on read without rewriting old rows. Whether it actually does so depends on the operation and database version.',
       },
       metrics: { age: 5 },
       scene: {

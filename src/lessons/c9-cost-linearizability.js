@@ -6,7 +6,7 @@ export default {
   chapter: 9,
   order: 3,
   title: 'The Cost of Linearizability',
-  summary: 'Linearizability forces a choice during a network partition — and it is slow even when the network behaves.',
+  summary: 'When a link breaks, which requests can safely complete? Even on a healthy network, coordination can add latency.',
   minutes: 14,
   level: 'intermediate',
   pages: '326–329',
@@ -17,10 +17,10 @@ export default {
     { id: 'dcs', label: 'Datacenters that can write', icon: 'Globe' },
   ],
   goals: [
-    { text: 'Figure 9-7: a network interruption between datacenters forces a trade-off', step: 2 },
-    { text: 'The CAP theorem, precisely: consistent or available when partitioned', step: 4 },
-    { text: 'Why "Consistency, Availability, Partition tolerance: pick 2" is misleading', step: 5 },
-    { text: 'Linearizability is slow even without faults — even CPU caches give it up for speed', step: 6 },
+    { text: 'A broken link between datacenters: multi-leader keeps going, single-leader blocks the follower side.', step: 1 },
+    { text: 'CAP is only linearizability versus availability while a network partition is happening.', step: 4 },
+    { text: 'You cannot choose to skip partitions. The choice is consistent or available while partitioned.', step: 5 },
+    { text: 'Linearizable reads and writes are slow even with no faults. CPU caches skip linearizability for speed.', step: 6 },
   ],
   steps: [
     {
@@ -28,8 +28,8 @@ export default {
       tag: 'setup',
       title: 'Figure 9-7: a network interruption between datacenters',
       body: [
-        'Two datacenters, each running an application and a database, replicating to each other. Assume each datacenter\'s internal network works, clients can reach either datacenter, but the link <b>between</b> the datacenters breaks.',
-        'With <span class="term">multi-leader</span> replication, each datacenter keeps working normally: writes queue up and exchange once the link is repaired.',
+        'Each datacenter runs an app and a database, and they replicate to each other. Networks inside each datacenter work. Clients can reach either side. The link <b>between</b> them breaks.',
+        'With <span class="term">multi-leader</span> replication, each side keeps taking writes. The writes queue, then exchange when the link returns.',
       ],
       metrics: { avail: '?', dcs: 2 },
       scene: {
@@ -51,8 +51,8 @@ export default {
       tag: 'problem',
       title: 'With single-leader, the follower datacenter blocks',
       body: [
-        'If replication is single-leader, the leader lives in one datacenter. All writes, and all linearizable reads, must reach it. Clients connected to the <b>follower</b> datacenter now cannot write, or read linearizably — their requests would have to cross the broken link.',
-        'They can still read the follower directly, but the result is stale (non-linearizable). If your application requires linearizable reads and writes, the follower datacenter becomes <b>unavailable</b> until the link is repaired.',
+        'With single-leader replication the leader sits in one datacenter. Every write, and every linearizable read, must reach it. Clients on the <b>follower</b> side cannot cross the broken link.',
+        'They can still read the local follower. That read can be stale, so it is not linearizable. If the app requires linearizable reads and writes, that datacenter is <b>unavailable</b> until the link returns.',
       ],
       metrics: { avail: 'Partial', dcs: 1 },
       bad: ['avail'],
@@ -72,8 +72,8 @@ export default {
       tag: 'insight',
       title: 'The trade-off, stated plainly',
       body: [
-        'If your application requires linearizability and some replicas are disconnected, those replicas must wait or error out — they become unavailable. If your application does not require linearizability, each replica can keep processing independently (e.g. multi-leader), remaining available, at the cost of non-linearizable behavior.',
-        'This applies to any linearizable database, implemented any way, and it isn\'t specific to multiple datacenters — the same thing can happen on any unreliable network, even within one.',
+        'If the app needs linearizability, a replica cut off from the others must wait or return an error. It is unavailable. If the app does not need linearizability, each replica can keep serving, as multi-leader does. The results are then not linearizable.',
+        'This is every linearizable database, not only two datacenters. The same break can happen inside one datacenter.',
       ],
       metrics: { avail: 'Pick one' },
       scene: {
@@ -90,10 +90,10 @@ export default {
       tag: 'technique',
       title: 'The CAP theorem',
       body: [
-        'This insight is popularly known as the <span class="term">CAP theorem</span> (named by Eric Brewer, 2000), though database designers already knew the trade-off in the 1970s. CAP pushed engineers to explore shared-nothing designs better suited to large web services, fueling the NoSQL wave — a real contribution.',
-        'Formally, CAP is <b>narrow</b>: it considers exactly one consistency model (linearizability) and one kind of fault (network partition — nodes alive but unable to reach each other). It says nothing about delays or dead nodes. CAP has since been superseded by more precise results and is mostly of historical interest.',
+        'This trade-off is the <span class="term">CAP theorem</span>, named by Eric Brewer in 2000. Database designers already knew it in the 1970s. CAP pushed shared-nothing designs for large web services, and that shift fed the NoSQL wave.',
+        'The formal theorem is <b>narrow</b>. One consistency model: linearizability. One fault: a network partition, live nodes that cannot reach each other. It says nothing about delay or dead nodes. More precise results have replaced it. It is mostly history now.',
       ],
-      callout: { kind: 'book', text: 'Network partition here means a broken link between live nodes — not the "partitioning" (sharding) used elsewhere in this book for splitting a dataset.' },
+      callout: { kind: 'book', text: 'A network partition is a broken link between live nodes. It is not sharding, which this book calls partitioning.' },
       metrics: { avail: 'Narrow scope' },
       scene: {
         groups: {
@@ -108,10 +108,11 @@ export default {
       tag: 'tradeoff',
       title: 'Why "pick 2 of 3" is misleading',
       body: [
-        'Network partitions are <b>faults</b>, not a design choice — either they happen or they don\'t, so you can\'t really "pick" P. When the network works, a system can be both consistent and available. Only <i>when</i> a partition occurs must you choose.',
-        'A better phrasing: <span class="term">Consistent or Available when Partitioned</span>. There is also a lot of disagreement about what "availability" even means in CAP\'s formal sense — many systems people call highly available do not meet CAP\'s idiosyncratic definition. Best to avoid the slogan altogether.',
+        'Suppose a write succeeds in Paris during a network split. New York has no way to learn the new value. Should it answer the next read from its local copy or wait?',
+        'Returning the old value can violate <span class="term">linearizability</span>. Waiting indefinitely or refusing the read gives up availability for that operation. An immediate error is not a successful read.',
+        'CAP asks whether every request to a non-failing node can eventually complete during a partition. It does not set a response-time deadline or measure a monthly uptime percentage.',
       ],
-      callout: { kind: 'warn', text: 'The book titles this box "The Unhelpful CAP Theorem" — treat CAP as a historical talking point, not a design tool.' },
+      callout: { kind: 'warn', text: 'The section is titled "The Unhelpful CAP Theorem". Use it as history, not as a design tool.' },
       metrics: { avail: 'Only during partition' },
       scene: {
         groups: {
@@ -127,8 +128,9 @@ export default {
       tag: 'case',
       title: 'Linearizability and network delays',
       body: [
-        'Surprisingly few systems are actually linearizable — even <b>RAM on a multicore CPU</b> is not. A write on one core may not be visible to a thread reading the same address on another core shortly after, unless a memory barrier is used. Each core has its own cache and store buffer; changes propagate to main memory asynchronously because cache access is far faster.',
-        'That trade-off has <b>nothing to do with CAP</b> — within one computer we assume reliable communication. The reason to drop linearizability here is pure <b>performance</b>, not fault tolerance. The same motivation drives many distributed databases that skip linearizability.',
+        'Few real systems are linearizable. RAM on a multicore CPU is not. A write on one core can be invisible to a read of that address on another core, unless you use a memory barrier.',
+        'Each core has its own cache and store buffer. Stores reach main memory later, because the cache is faster. Those copies are not one linearizable register.',
+        'Inside one computer the cores can talk, so this is not CAP. The reason is speed. Many databases skip linearizability for the same reason.',
       ],
       metrics: { avail: 'n/a (one machine)' },
       scene: {
@@ -147,8 +149,8 @@ export default {
       tag: 'insight',
       title: 'No faster linearizable algorithm exists',
       body: [
-        'Attiya and Welch proved: if you want linearizability, a read or write\'s response time is <b>at least proportional to the uncertainty of network delay</b>. In a network with highly variable delays — most real ones — linearizable reads/writes are inevitably slow.',
-        'There is no cleverer algorithm that escapes this; weaker consistency models can be much faster, which is exactly why latency-sensitive systems often give up linearizability on purpose.',
+        'Attiya and Welch proved a lower bound. A linearizable read or write takes time <b>at least proportional to the uncertainty of network delay</b>. Most networks have highly variable delay, so those operations are slow.',
+        'No faster linearizable algorithm exists. Weaker models can be much faster. That is why latency-sensitive systems drop linearizability on purpose.',
       ],
       metrics: { avail: 'n/a' },
       scene: {
@@ -158,7 +160,7 @@ export default {
           items: [
             { msg: 'read x', lane: 'c', to: 'd', t: 0.5, t2: 2.2, tone: 'blue' },
             { msg: 'x = 7', lane: 'd', to: 'c', t: 4.8, t2: 6.6, tone: 'green' },
-            { note: 'must wait out network uncertainty before replying', lane: 'd', t: 3 },
+            { note: 'reply time grows with delay uncertainty', lane: 'd', t: 3.2 },
           ],
         },
       },
@@ -168,15 +170,16 @@ export default {
       tag: 'recap',
       title: 'Recap: what linearizability costs you',
       body: [
-        'During a network partition, a linearizable system must sacrifice availability somewhere; a system that drops linearizability can stay fully available. CAP captures this but is otherwise narrow and easily misused.',
-        'Even without faults, linearizability is inherently slow: its response time scales with network delay uncertainty, which is why CPU caches and many distributed databases abandon it purely for speed.',
+        'During a network partition, a replica that cannot reach the others must wait or return an error. It cannot serve linearizable reads and writes.',
+        'An app that does not need linearizability can let each replica keep serving. It stays available. The behavior is not linearizable. CAP names that trade-off, and little else.',
+        'With no faults, linearizability is still slow. Reply time tracks delay uncertainty. CPU caches and many databases drop it for speed.',
       ],
       metrics: { avail: 'Trade-off', dcs: 1 },
       compare: {
         head: ['Situation', 'Linearizable choice', 'Non-linearizable choice'],
         rows: [
-          ['Network partition', 'Cut-off replicas block/error', 'All replicas stay available'],
-          ['Normal operation', 'Slower (waits out delay uncertainty)', 'Faster'],
+          ['Network partition', 'Cut-off replicas wait or error', 'Each replica can keep serving'],
+          ['Normal operation', 'Slower (tracks delay uncertainty)', 'Faster'],
           ['Multi-datacenter', 'Single-leader: followers may block', 'Multi-leader: always available'],
         ],
       },

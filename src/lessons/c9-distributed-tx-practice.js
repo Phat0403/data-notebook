@@ -6,7 +6,7 @@ export default {
   chapter: 9,
   order: 8,
   title: 'Distributed Transactions in Practice',
-  summary: 'XA transactions solve a real problem, but the coordinator becomes a database you must operate as carefully as any other.',
+  summary: 'XA commits unlike systems together. The coordinator is a database, and its failure holds locks.',
   minutes: 15,
   level: 'advanced',
   pages: '350–354',
@@ -17,11 +17,11 @@ export default {
     { id: 'risk', label: 'Operational risk', icon: 'TriangleAlert' },
   ],
   goals: [
-    { text: 'Database-internal vs heterogeneous distributed transactions', step: 2 },
-    { text: 'Exactly-once message processing via a shared commit protocol', step: 3 },
-    { text: 'XA: a C API, not a network protocol, coordinator as library', step: 4 },
-    { text: 'Holding locks while in doubt can stall large parts of an app', step: 5 },
-    { text: 'The coordinator is itself a database — and often a single point of failure', step: 7 },
+    { text: 'Same-database transactions can be tuned. Transactions across unlike systems cannot.', step: 2 },
+    { text: 'Ack a queue message only if the database write committed, or both abort.', step: 3 },
+    { text: 'XA is a C API from 1991. The coordinator is usually a library in the app process.', step: 4 },
+    { text: 'In-doubt transactions keep row locks. A 20-minute coordinator restart holds them for 20 minutes.', step: 5 },
+    { text: 'The coordinator log is durable state. If it is not replicated, it is a single point of failure.', step: 7 },
   ],
   steps: [
     {
@@ -29,8 +29,8 @@ export default {
       tag: 'setup',
       title: 'A mixed reputation',
       body: [
-        'Distributed transactions, especially via 2PC, are prized for a safety guarantee hard to get any other way — and blamed for operational pain, killed performance, and overpromising. Distributed transactions in MySQL have been reported over <b>10× slower</b> than single-node ones, largely from the extra disk <code>fsync</code> calls 2PC needs for crash recovery, plus extra network round-trips.',
-        'Many "cloud" services deliberately skip distributed transactions for exactly this reason. Still, there are real lessons to learn from them before dismissing them outright.',
+        'Distributed transactions, especially 2PC, give a safety guarantee that is hard to get another way. They are also blamed for operational pain, slow commits, and promises they cannot keep. MySQL distributed transactions are reported <b>over 10× slower</b> than single-node ones, mostly from extra <code>fsync</code> calls and extra network round-trips.',
+        'Many cloud services skip them for that reason. The design still has lessons worth keeping.',
       ],
       metrics: { kind: '?', risk: '~10× slower (MySQL)' },
       scene: {
@@ -47,8 +47,8 @@ export default {
       tag: 'technique',
       title: 'Database-internal vs. heterogeneous',
       body: [
-        '<span class="term">Database-internal</span> distributed transactions (VoltDB, FoundationDB, MySQL Cluster\'s NDB) run entirely among nodes of the <b>same</b> database software, so the whole protocol can be optimized freely — these can work quite well.',
-        '<span class="term">Heterogeneous</span> transactions span different technologies — two vendors\' databases, or a database and a message broker — and must still commit atomically despite being entirely different under the hood. This is the much harder case.',
+        '<span class="term">Database-internal</span> transactions stay inside one database product: VoltDB, FoundationDB, or MySQL Cluster NDB. The protocol can be tuned for that software. They can work well.',
+        '<span class="term">Heterogeneous</span> transactions cross unlike systems: two vendors\' databases, or a database and a message broker. They must still commit atomically. That case is harder.',
       ],
       metrics: { kind: 'Internal / Heterogeneous', risk: 'Varies' },
       scene: {
@@ -64,8 +64,8 @@ export default {
       tag: 'case',
       title: 'Exactly-once message processing',
       body: [
-        'Heterogeneous distributed transactions let you acknowledge a queue message as processed <b>if and only if</b> the database transaction handling it committed — one distributed transaction covering both, even across unrelated technologies.',
-        'If either side fails, both abort, and the broker safely redelivers later — so each message is effectively processed <b>exactly once</b>, even with retries. But this only works if <b>every</b> affected system supports the same commit protocol: if a message side effect sends an email with no 2PC support, that email can still be duplicated on retry.',
+        'A heterogeneous transaction can ack a queue message <b>only if</b> the database transaction that handled it committed. One transaction covers both, even when the products differ.',
+        'If either side fails, both abort, and the broker redelivers later. The message is processed <b>exactly once</b>, retries included. Every affected system must use the same commit protocol. An email side effect with no 2PC can still be sent twice.',
       ],
       metrics: { kind: 'Heterogeneous', risk: 'Only as safe as the weakest participant' },
       scene: {
@@ -84,8 +84,9 @@ export default {
       tag: 'technique',
       title: 'XA: the standard for heterogeneous 2PC',
       body: [
-        '<span class="term">X/Open XA</span> (1991) is a <b>C API</b> for a transaction coordinator, not a network protocol. It is supported by PostgreSQL, MySQL, DB2, SQL Server, Oracle and brokers like ActiveMQ and IBM MQ — in Java EE, exposed as JTA, under JDBC and JMS drivers.',
-        'The driver calls into XA to learn whether an operation is part of a distributed transaction; the coordinator — usually just a <b>library loaded into the application process</b>, not a separate service — tracks participants, collects prepare responses via driver callbacks, and logs the outcome to local disk.',
+        '<span class="term">X/Open XA</span> (1991) is a <b>C API</b> for a transaction coordinator, not a network protocol. PostgreSQL, MySQL, DB2, SQL Server, Oracle, ActiveMQ, and IBM MQ support it. In Java EE it shows up as JTA, through JDBC and JMS drivers.',
+        'The driver asks XA whether this call is part of a distributed transaction. The coordinator is usually a <b>library in the application process</b>, not its own service. It tracks participants, collects prepare replies through callbacks, and logs the outcome on local disk.',
+        'A trap in cloud deployments: the coordinator looks like ordinary application code, so teams keep treating the app server as stateless and let auto-scaling kill and replace instances freely. But its local commit log is durable system state. Destroy that disk before in-doubt transactions resolve, and those locks can never be released anywhere, by anyone.',
       ],
       metrics: { kind: 'Heterogeneous (XA)', risk: 'App server now stateful' },
       scene: {
@@ -102,8 +103,9 @@ export default {
       tag: 'problem',
       title: 'Holding locks while in doubt',
       body: [
-        'A transaction holds row-level locks until it commits or aborts (and shared locks too, for serializable 2PL). With 2PC, a transaction holds those locks for the <b>entire in-doubt period</b>: if the coordinator takes 20 minutes to restart, the locks are held for 20 minutes. If the coordinator\'s log is lost entirely, the locks are held <b>forever</b>, until an administrator intervenes.',
-        'While held, other transactions touching those rows — sometimes even readers — are blocked. This can make large parts of an application unavailable until the in-doubt transaction is resolved.',
+        'A transaction holds row locks until commit or abort. Serializable two-phase locking also takes shared locks on rows it reads. Under 2PC those locks stay for the whole in-doubt time.',
+        'If the coordinator takes 20 minutes to restart, the locks are held for 20 minutes. If its log is lost, they stay until an administrator clears them.',
+        'Other transactions cannot write those rows. Some databases block readers too. A large part of the app can stall until the in-doubt transaction is resolved.',
       ],
       metrics: { kind: 'Heterogeneous (XA)', risk: 'Locks held 20+ min' },
       bad: ['risk'],
@@ -121,8 +123,8 @@ export default {
       tag: 'problem',
       title: 'Recovering from coordinator failure',
       body: [
-        'In theory, a restarted coordinator cleanly resolves everything from its log. In practice, <span class="term">orphaned in-doubt transactions</span> do occur — e.g. the transaction log itself is lost or corrupted. An administrator must then manually inspect each participant and apply the same outcome everywhere, usually under time pressure during an outage.',
-        'Many XA implementations offer <span class="term">heuristic decisions</span>: letting a participant unilaterally commit or abort an in-doubt transaction without the coordinator\'s say-so. "Heuristic" here is a euphemism for <b>probably breaking atomicity</b> — an emergency escape hatch, not for routine use.',
+        'A restarted coordinator should resolve every in-doubt transaction from its log. In practice, <span class="term">orphaned</span> ones remain, for example when that log is lost or corrupt. An administrator must inspect each participant and apply the same outcome everywhere, usually during an outage.',
+        'Many XA systems offer <span class="term">heuristic decisions</span>: a participant commits or aborts alone, without the coordinator. "Heuristic" means <b>probably breaking atomicity</b>. It is an emergency hatch, not normal operation.',
       ],
       metrics: { kind: 'Heterogeneous (XA)', risk: 'Manual, high-stress recovery' },
       bad: ['risk'],
@@ -140,8 +142,9 @@ export default {
       tag: 'tradeoff',
       title: 'The coordinator is a database too',
       body: [
-        'A non-replicated coordinator is a <b>single point of failure</b> for the whole system — surprisingly, many implementations are not highly available by default. Because the coordinator\'s log is now as critical as the data stores it coordinates, "stateless" app servers built around it are no longer actually stateless.',
-        'Because XA must be a lowest common denominator across technologies, it cannot do cross-system deadlock detection, and it does not work with Serializable Snapshot Isolation. And since 2PC needs <b>every</b> participant to respond, a broken part breaks the whole transaction — distributed transactions amplify failures, which runs against the goal of fault tolerance. (Database-internal transactions avoid some of these, e.g. a distributed SSI is possible — but the all-participants-must-respond problem remains.)',
+        'A coordinator that is not replicated is a <b>single point of failure</b>. Many implementations are not highly available by default. Its log is as critical as the data it coordinates, so the app server is no longer stateless.',
+        'XA is a lowest common denominator. It cannot detect deadlocks across different systems. It does not work with serializable snapshot isolation.',
+        '2PC needs every participant to answer, so one broken part fails the transaction. Failures get amplified. A database-internal transaction can offer distributed snapshot isolation. It still needs every participant to respond.',
       ],
       metrics: { kind: 'Heterogeneous (XA)', risk: 'SPOF, amplifies failures' },
       bad: ['risk'],
@@ -165,7 +168,7 @@ export default {
       tag: 'recap',
       title: 'Recap: distributed transactions in practice',
       body: [
-        'XA lets heterogeneous systems commit atomically, enabling things like exactly-once message processing — a genuinely useful guarantee. But the coordinator is itself a database that needs the same operational care: its failure holds locks indefinitely, orphaned transactions need manual (heuristic) resolution, and it becomes a single point of failure that amplifies, rather than tolerates, faults.',
+        'XA can commit changes across participating systems, such as a queue and a database. If the coordinator fails, prepared participants may hold locks until they learn the decision. Reconstructing a lost decision from participant records is different from guessing independently.',
       ],
       metrics: { kind: 'Heterogeneous (XA)', risk: 'High — operate with care' },
       compare: {

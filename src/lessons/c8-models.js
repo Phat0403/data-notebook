@@ -4,7 +4,7 @@ export default {
   chapter: 8,
   order: 8,
   title: 'System Models and Correctness',
-  summary: 'Pin down what an algorithm is allowed to assume about timing and failures, then prove it correct within that model — and watch reality push back.',
+  summary: 'Write down what an algorithm may assume about time and crashes. Prove it inside that model. Reality can still break the assumption.',
   minutes: 12,
   level: 'advanced',
   pages: '298–302',
@@ -15,21 +15,21 @@ export default {
     { id: 'properties', label: 'Correctness properties', icon: 'Shield' },
   ],
   goals: [
-    { text: 'Why algorithms need a formal system model instead of hardware assumptions', step: 1 },
-    { text: 'Three timing models: synchronous, partially synchronous, asynchronous', step: 2 },
-    { text: 'Three node-failure models: crash-stop, crash-recovery, Byzantine', step: 3 },
-    { text: 'Defining correctness via properties — using fencing tokens as the example', step: 4 },
-    { text: 'Safety vs liveness, and why the distinction matters for proofs', step: 5 },
-    { text: 'Why mapping a model to real hardware is still imperfect', step: 7 },
+    { text: 'A system model says what the algorithm is allowed to assume', step: 1 },
+    { text: 'Timing: synchronous, partially synchronous, or asynchronous', step: 2 },
+    { text: 'Crashes: crash-stop, crash-recovery, or Byzantine', step: 3 },
+    { text: 'Correctness is a list of properties, shown on fencing tokens', step: 4 },
+    { text: 'Safety can be pointed at when it breaks. Liveness can still happen later', step: 5 },
+    { text: 'A model can say a disk never forgets. A real disk sometimes does', step: 7 },
   ],
   steps: [
     {
       short: 'Formalize it',
       tag: 'setup',
-      title: 'Why we need a system model',
+      title: 'A token server reboots. Can it issue 41 again?',
       body: [
-        'Algorithms for consensus and other distributed problems (Chapter 9) must tolerate the faults covered in this chapter. To reason about them without depending on exact hardware and network details, we formalize the kinds of fault an algorithm may assume: the <span class="term">system model</span>.',
-        'A system model states what an algorithm is <b>allowed to assume</b> — about timing, and about how nodes can fail — so that an algorithm proven correct in that model is correct wherever those assumptions hold.',
+        'The server returned token 41 before it crashed. On restart its counter reads 40. Was the counter only in memory, or did the disk lose a confirmed write? Those failures require different fixes.',
+        'A <span class="term">system model</span> lists the faults an algorithm must handle and what it can rely on. If the proof assumes durable writes survive a crash, the implementation must persist 41 before replying. A disk that loses the persisted value breaks the assumption itself.',
       ],
       metrics: { models: 0, properties: 0 },
       scene: {
@@ -45,9 +45,9 @@ export default {
       tag: 'technique',
       title: 'Three timing models',
       body: [
-        '<span class="term">Synchronous:</span> bounded network delay, bounded process pauses, bounded clock error. Not zero delay — just a known fixed upper bound. Unrealistic for most practical systems, since unbounded delays and pauses do occur.',
-        '<span class="term">Partially synchronous:</span> behaves synchronously <i>most</i> of the time, but occasionally exceeds those bounds, with delay, pauses or clock error becoming arbitrarily large when it does. This is a realistic model of most real systems.',
-        '<span class="term">Asynchronous:</span> no timing assumptions at all — an algorithm here doesn’t even have a clock, so it can’t use timeouts. Some algorithms can be built this way, but it is very restrictive.',
+        '<span class="term">Synchronous:</span> network delay, process pauses, and clock error all have a known cap. Not zero delay. Just a fixed upper bound. Most practical systems are not like this. Unbounded delays and pauses do happen.',
+        '<span class="term">Partially synchronous:</span> in the version used here, delays may exceed any proposed bound before an unknown recovery time. Eventually timing bounds hold again. A good average is not this guarantee.',
+        '<span class="term">Asynchronous:</span> no timing assumptions at all. The algorithm does not even have a clock, so it cannot use a timeout. Some algorithms work this way. It is very restrictive.',
       ],
       metrics: { models: 3 },
       scene: {
@@ -56,7 +56,7 @@ export default {
             x: 0, y: 0, dir: 'col', cw: 32, ch: 3, label: 'Timing models',
             cells: [
               { t: 'Synchronous: delay, pause, clock error all bounded', tone: 'green' },
-              { t: 'Partially synchronous: bounded most of the time', tone: 'amber' },
+              { t: 'Partially synchronous: bounds eventually hold', tone: 'amber' },
               { t: 'Asynchronous: no timing assumptions, no clock at all', tone: 'red' },
             ],
           },
@@ -68,9 +68,9 @@ export default {
       tag: 'technique',
       title: 'Three node-failure models',
       body: [
-        '<span class="term">Crash-stop:</span> a node can fail only by crashing — once gone, it never comes back. <span class="term">Crash-recovery:</span> nodes may crash and later start responding again; the model assumes stable (non-volatile) storage survives a crash, while in-memory state is lost.',
-        '<span class="term">Byzantine:</span> nodes may do absolutely anything, including trying to deceive other nodes — covered in the previous lesson.',
-        'For modeling real systems, <b>partially synchronous timing + crash-recovery failures</b> is generally the most useful combination.',
+        '<span class="term">Crash-stop:</span> a node fails only by crashing, and it never comes back. <span class="term">Crash-recovery:</span> a node may crash and later answer again. Stable storage survives the crash. Memory does not.',
+        '<span class="term">Byzantine:</span> a node may do anything, including lying to the others. The previous lesson covers that.',
+        'For real systems, the useful pair is usually <b>partially synchronous timing and crash-recovery</b>.',
       ],
       metrics: { models: 3 },
       scene: {
@@ -86,8 +86,8 @@ export default {
       tag: 'solution',
       title: 'Correctness means stated properties always hold',
       body: [
-        'To call an algorithm "correct," write down the properties it must satisfy. For <b>fencing tokens</b> (previous lesson), three properties define correctness: <b>Uniqueness</b> — no two requests return the same token. <b>Monotonic sequence</b> — if request x returned before request y began, then token(x) < token(y). <b>Availability</b> — a non-crashing node that requests a token eventually gets a response.',
-        'An algorithm is correct in a given system model if it satisfies these properties in <b>every</b> situation the model allows. But if all nodes crash, or all delays become infinite, no algorithm can get anything done — so we need to be more careful about which properties must hold always, and which only "eventually."',
+        'For a fencing service, demand <b>uniqueness</b> across distinct grants. Also demand a <b>monotonic sequence</b>: if X finishes before Y starts, X’s token must be smaller. If X and Y overlap, that rule alone does not order them by start time.',
+        'A service that never responds would trivially avoid returning duplicate numbers. Add <b>availability</b>: under stated recovery conditions, a live requester eventually gets an answer. Correctness means meeting all three requirements wherever their assumptions hold.',
       ],
       metrics: { properties: 3 },
       scene: {
@@ -96,8 +96,8 @@ export default {
             x: 0, y: 0, dir: 'col', cw: 32, ch: 2.8, label: 'Fencing token properties',
             cells: [
               { t: 'Uniqueness: no two requests get the same token', tone: 'blue' },
-              { t: 'Monotonic sequence: earlier request → smaller token', tone: 'blue' },
-              { t: 'Availability: a live node eventually gets a response', tone: 'green' },
+              { t: 'X finishes before Y starts → token X < token Y', tone: 'blue' },
+              { t: 'Availability: eventual reply under recovery conditions', tone: 'green' },
             ],
           },
         },
@@ -108,10 +108,10 @@ export default {
       tag: 'insight',
       title: 'Two kinds of property: safety and liveness',
       body: [
-        'Uniqueness and monotonic sequence are <span class="term">safety</span> properties; availability is a <span class="term">liveness</span> property. A giveaway: liveness definitions often contain the word "eventually" (yes — <b>eventual consistency</b> is a liveness property).',
-        'Informally: safety means "nothing bad happens," liveness means "something good eventually happens" — but the precise, mathematical definitions matter more: if a <b>safety</b> property is violated, you can point to the exact moment it broke, and the damage <b>cannot be undone</b>. A <b>liveness</b> property may not hold right now, but there is always hope it holds later.',
+        'Two grants of token 41 break <span class="term">safety</span>. The second grant proves a violation; issuing token 42 later cannot erase it. Returning 40 after a completed grant of 41 also breaks safety if the new request started afterward.',
+        'An unanswered request after one minute does not yet refute <span class="term">liveness</span>: an answer might still come. A promise to reply <b>within one minute</b> is different. Once that deadline passes, the trace already proves a violation.',
       ],
-      callout: { kind: 'insight', text: 'Distributed algorithms are usually required to guarantee safety properties always — even if every node crashes or the whole network fails — while liveness properties are allowed caveats (e.g. "only if a majority of nodes is up and the network eventually recovers").' },
+      callout: { kind: 'insight', text: 'Safety must hold even if every node crashes or the network fails. Liveness may say “only if a majority is up, and the network eventually recovers.”' },
       metrics: { properties: '2 safety, 1 live' },
       scene: {
         nodes: {
@@ -125,7 +125,8 @@ export default {
       tag: 'insight',
       title: 'Liveness caveats need a return to normal',
       body: [
-        'The partially synchronous model requires that eventually the system returns to behaving synchronously — any network interruption lasts only a finite time and is then repaired. That caveat is exactly what lets a liveness property like "a request eventually gets a response" still be provable, as long as a majority of nodes aren’t crashed and the network eventually heals.',
+        'Suppose a five-node service needs three votes to grant a token. During a 2–3 split, the pair must wait rather than invent a grant. The trio can make progress if its members can communicate and follow the protocol. A client isolated with the pair still cannot reach them.',
+        'An eventual reply requires more than a live majority: the client must be able to reach it, requests must be retried if lost, and timing must stabilize enough for the protocol to finish. The recovery time is not a deadline.',
       ],
       scene: {
         timeline: {
@@ -144,10 +145,10 @@ export default {
       tag: 'case',
       title: 'Mapping the model to the real world',
       body: [
-        'Models help, but reality can defeat the cleanest assumption. Crash-recovery assumes stable storage survives a crash — but what if disk data gets corrupted or wiped by hardware error or firmware bug? <span class="term">Quorum</span> algorithms rely on a node correctly remembering what it has stored; if a node can suffer "amnesia" and forget, the quorum condition — and the algorithm’s correctness — breaks.',
-        'A theoretical description can simply declare certain things "cannot happen" — but a real implementation still needs code for the case where the impossible happens anyway, even if that code is just a loud failure and a human operator cleaning up the mess. (Arguably, this is the difference between computer science and software engineering.)',
+        'A and B durably vote for one candidate. B reboots with a wiped disk and votes again in the same term, this time with C for another candidate. The two majorities still intersect at B, but B has forgotten the first vote.',
+        'If a voter loses its state, do not let it restart as an empty voter under the same identity. Stop it, alert an operator, and restore trusted state or rejoin through the protocol’s membership procedure.',
       ],
-      callout: { kind: 'warn', text: 'Theoretical correctness doesn’t guarantee a real implementation always behaves correctly — but proving correctness in a model is still a very good first step, since it can expose problems long before unusual real-world circumstances defeat your assumptions.' },
+      callout: { kind: 'warn', text: 'A proof does not make the implementation correct. It is still the right first step. It finds problems before an unusual failure breaks the assumption.' },
       bad: ['properties'],
       scene: {
         nodes: {
@@ -161,7 +162,7 @@ export default {
       short: 'Recap',
       tag: 'recap',
       title: 'Recap: models make correctness provable, not guaranteed',
-      body: ['A system model distills reality into assumptions an algorithm can be proven correct against — proof is powerful, but reality can still violate the assumptions.'],
+      body: ['A system model is the short list of assumptions you prove against. The proof is useful. Reality can still break an assumption.'],
       compare: {
         head: ['Dimension', 'Options', 'Most useful for real systems'],
         rows: [
@@ -172,9 +173,9 @@ export default {
       },
       quiz: {
         q: 'What distinguishes a safety property from a liveness property?',
-        options: ['Safety properties are optional; liveness properties are mandatory', 'A safety violation can be pinpointed to a moment and can never be undone; a liveness property can still be satisfied later, so you always "have hope"', 'Liveness properties only apply to Byzantine fault models'],
+        options: ['Safety properties are optional; liveness properties are mandatory', 'A finite trace can prove a safety violation; a finite wait alone cannot disprove an eventual reply', 'Liveness properties only apply to Byzantine fault models'],
         answer: 1,
-        explain: 'Safety means nothing bad ever happens, and once violated the damage is permanent and identifiable. Liveness means something good eventually happens — it may not hold right now, but isn’t broken forever either.',
+        explain: 'A duplicate token proves safety failed. A delayed reply could still arrive. Liveness fails if the promised reply never comes despite the progress conditions holding.',
       },
       metrics: { models: 3, properties: '2 safety, 1 live' },
       scene: {

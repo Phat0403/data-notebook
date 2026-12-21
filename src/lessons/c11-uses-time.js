@@ -27,8 +27,10 @@ export default {
       tag: 'setup',
       title: 'Three things to do with a stream',
       body: [
-        'Once you have a stream, broadly three options: (1) write the events into a database, cache, or search index for others to query — the streaming analogue of a batch job’s output; (2) push events to a human, as alerts, push notifications, or a realtime dashboard; (3) feed one or more input streams into a processor that derives one or more <b>output streams</b>, possibly chained into a pipeline.',
-        'A piece of code doing (3) is an <span class="term">operator</span> or job, closely related to Unix processes and MapReduce jobs: it consumes input streams read-only and appends output. Partitioning and parallelization work like Chapter 10. But a stream <b>never ends</b> — sorting (hence sort-merge joins) doesn’t apply, and fault tolerance can’t simply restart “from the beginning” for a job that has run for years.',
+        'Once you have a stream, there are three broad things to do with it. Write the events into a database, cache, or search index, and let other clients query that store. That is the streaming version of a batch job’s output, and it works especially well when the stream consumer is the only writer.',
+        'Or push events to a person: email alerts, push notifications, or a realtime dashboard. Or process one or more input streams into one or more <b>output streams</b>. Those stages can form a pipeline before the data lands in a store or in front of a person.',
+        'Code that does the third job is an <span class="term">operator</span> or a job. It reads its input streams and does not modify them, and it appends its output somewhere else. Partitioning works like Chapter 10, and a simple map (transform or filter) works the same way.',
+        'The difference that matters is that a stream <b>never ends</b>. Sorting an unbounded input does not make sense, so sort-merge joins do not apply. A batch task that has run for a few minutes can restart from the beginning. A stream job that has run for several years cannot.',
       ],
       metrics: { rate: null, win: null },
       scene: {
@@ -48,12 +50,15 @@ export default {
       tag: 'technique',
       title: 'Complex event processing and stream analytics',
       body: [
-        '<span class="term">Complex event processing (CEP)</span>, from the 1990s, searches for patterns of events — as a regex searches a string — using a declarative language or GUI; a match emits a <b>complex event</b>. Fraud detection, trading rule engines, factory-floor monitoring, and military/intelligence threat tracking all fit this mold (Esper, IBM InfoSphere Streams, Apama, TIBCO StreamBase).',
-        'Unlike a normal database (data persists, queries are transient), CEP engines store <b>queries</b> long-term and stream events past them.',
-        '<span class="term">Stream analytics</span> cares less about specific sequences and more about aggregation: event rate, rolling averages, comparisons against the same period last week — usually over fixed <b>windows</b>. Frameworks: Storm, Spark Streaming, Flink, Samza, Kafka Streams. Probabilistic structures (bloom filters, HyperLogLog, percentile estimators) trade exactness for memory — but stream processing is not inherently approximate; that’s a choice.',
+        'Stream processing has long been used for monitoring. Fraud systems watch a credit card. Trading systems watch prices. A factory watches its machines, and an intelligence system watches for signs of an attack.',
+        '<span class="term">Complex event processing (CEP)</span>, from the 1990s, searches for that kind of pattern. You write rules, often in a SQL-like language or a GUI, the way a regular expression searches a string. The engine keeps a state machine, and a match emits a <b>complex event</b>. Esper, IBM InfoSphere Streams, Apama, TIBCO StreamBase, and SQLstream are CEP systems.',
+        'A normal database stores the data and treats each query as transient: the query arrives, the database searches, then it forgets the query. A CEP engine reverses that. The <b>queries</b> are stored long-term, and events flow past them looking for a query that matches.',
+        'The line between CEP and <span class="term">stream analytics</span> is blurry. Analytics cares less about one sequence and more about aggregates: a rate, a rolling average, or a comparison with the same time last week. Those statistics usually use a fixed interval, called a <b>window</b>.',
+        'One example is the average queries per second over the last five minutes, and the 99th percentile response time in that period. Storm, Spark Streaming, Flink, Concord, Samza, and Kafka Streams are built for this. Google Cloud Dataflow and Azure Stream Analytics are hosted services.',
+        'Bloom filters, HyperLogLog, and percentile estimators approximate the answer and use less memory. That is a choice. There is nothing inherently approximate about stream processing.',
       ],
-      callout: { kind: 'insight', text: 'CEP: queries wait for a matching pattern. Databases: data waits for a matching query. It is the same relationship, reversed.' },
-      metrics: { rate: 850, win: '5 min' },
+      callout: { kind: 'insight', text: 'CEP stores the queries and runs events past them. A database stores the data and runs queries past it.' },
+      metrics: { win: '5 min' },
       scene: {
         nodes: {
           stream: { kind: 'stream', x: 0, y: 6, label: 'Card transactions' },
@@ -69,10 +74,11 @@ export default {
       tag: 'technique',
       title: 'Maintaining materialized views',
       body: [
-        'Keeping a cache, search index, or warehouse in sync via CDC (earlier in this chapter) is a special case of maintaining a <span class="term">materialized view</span> — an alternative, efficiently queryable representation of a dataset, kept current as the underlying data changes. Event sourcing’s derived application state is the same idea.',
-        'Unlike stream analytics, this usually can’t restrict itself to a time window: a materialized view needs <b>every</b> event that ever happened, possibly after log compaction has discarded obsolete ones — effectively a window that stretches back to the beginning of time. Samza and Kafka Streams support this, built on Kafka’s log compaction.',
+        'Using a change stream to keep a cache, a search index, or a warehouse up to date is one case of maintaining a <span class="term">materialized view</span>: another representation of the same data, shaped so you can query it efficiently, and updated whenever the underlying data changes. In event sourcing, the application state you derive from the log is the same kind of view.',
+        'Analytics can often look only at a time window. A materialized view usually cannot. It needs <b>every</b> event that ever happened, possibly after log compaction has thrown away obsolete ones.',
+        'In effect the window stretches back to the beginning of time. Keeping events forever cuts against some analytics frameworks. Samza and Kafka Streams support it, using Kafka’s log compaction.',
       ],
-      metrics: { rate: 850, win: 'all time' },
+      metrics: { win: 'all time' },
       scene: {
         groups: { log: { x: 0, y: 2, label: 'Compacted change log', cells: ['k1=A', 'k2=X', { t: 'k1=B', mark: 'hit' }, 'k3=Y'], cw: 2.8, tone: 'orange' } },
         nodes: { mv: { kind: 'table', x: 4, y: 9, label: 'Materialized view', sub: 'always reflects the full log' } },
@@ -84,8 +90,11 @@ export default {
       tag: 'technique',
       title: 'Search on streams; message passing vs. RPC',
       body: [
-        'Searching a stream turns indexing inside-out: instead of indexing documents and running queries against the index, you store the <b>query</b> and run each new document past it — useful for media monitoring (alert when a keyword appears in news) or real-estate sites (alert on a new matching listing). Naively testing every document against every query is slow at scale, so queries themselves can be indexed too, to narrow which ones might match.',
-        'Message-passing/actor systems (Chapter 4) look similar but differ: actors manage <b>concurrency and distributed execution</b>, stream processing manages <b>data</b>; actor messages are ephemeral and one-to-one, while event logs are durable and multi-subscriber; actors can form cycles (request/response), stream processors are usually acyclic pipelines. Apache Storm’s <b>distributed RPC</b> blurs this line, interleaving user queries with the event stream.',
+        'Besides multi-event patterns, you sometimes search one event with a complicated predicate, such as full text. Media monitoring stores a query, then runs news articles and broadcasts past it. A real-estate site notifies a user when a new listing matches a saved search.',
+        'A conventional search engine indexes the documents, then runs queries. Searching a stream turns that around: the <b>queries</b> are stored, and the documents run past them. Testing every document against every query gets slow, so you can index the queries too and test fewer of them.',
+        'Actor frameworks (Chapter 4) also use messages, but they are not stream processors. Actors manage concurrency and distributed execution. Stream processing manages data.',
+        'Actor messages are often ephemeral and one-to-one. Event logs are durable and have many subscribers. Actors can talk in cycles. Stream processors are usually acyclic: each stream is the output of one job.',
+        'Apache Storm’s <b>distributed RPC</b> sits in between. It sends a user query to nodes that are also processing the event stream, interleaves the query with those events, and can aggregate the result.',
       ],
       scene: {
         nodes: {
@@ -103,12 +112,14 @@ export default {
       tag: 'problem',
       title: 'Event time versus processing time',
       body: [
-        'A batch job can read a year of history in minutes; what matters is the <b>event timestamp</b> embedded in each record, not the system clock while the job runs — this also keeps processing deterministic.',
-        'Many stream frameworks instead default to <span class="term">processing time</span> (the local clock when the event is handled). Fine if the lag between creation and processing is negligible, but it breaks down under real delay: network faults, broker/processor contention, a consumer restart, or replaying old events while recovering from a bug — all shift processing time away from event time.',
-        'Delays also scramble <b>ordering</b>: if server A handles a request before server B handles a later one, but B’s event reaches the broker first, a stream processor sees B before A even though A happened first (think of watching the Star Wars films release-order vs. episode-order).',
+        'A batch job can read a year of historical events in a few minutes. If you need a breakdown by time, use the timestamp inside each event, the <b>event time</b>. The system clock on the machine running the job has nothing to do with when the events happened. Using the event timestamp also keeps the job deterministic: the same input produces the same result.',
+        'Many stream frameworks instead window by <span class="term">processing time</span>, the local clock on the processing machine when it handles the event. That is simple, and it is reasonable when the delay between creating an event and processing it is negligible. It breaks down when processing happens noticeably later than the event. Causes include network faults, contention in the broker or the processor, a consumer restart, and reprocessing old events while recovering from a fault or after fixing a bug.',
+        'Delays also reorder messages. A user hits web server A, then web server B. B’s event can reach the broker before A’s, so the processor sees B first even though A happened first.',
+        'The book’s analogy is the Star Wars films. The episode number is the event timestamp, and the date you watched the film is the processing time. Episode IV came out in 1977 and Episode I in 1999.',
+        'Humans cope with that gap. Stream algorithms have to be written for it.',
       ],
-      callout: { kind: 'warn', text: 'Figure 11-7: redeploy a stream processor, it pauses a minute, then drains the backlog — measuring by processing time shows a fake traffic spike where the real rate was steady.' },
-      metrics: { rate: 2400, win: '1 min' },
+      callout: { kind: 'warn', text: 'Figure 11-7: the processor is down for a minute, then drains the backlog. Windowing by processing time draws a spike. The actual request rate was steady. The figure does not give the spike a number.' },
+      metrics: { rate: 'spike', win: '1 min' },
       bad: ['rate'],
       scene: {
         timeline: {
@@ -129,11 +140,12 @@ export default {
       tag: 'problem',
       title: 'Knowing when a window is ready',
       body: [
-        'When counting requests per one-minute window by event time, how do you know every event for minute 37 has arrived before you emit the count? You can never be <b>certain</b> — a straggler, buffered elsewhere due to a network interruption, may still turn up later.',
-        'Two broad options: (1) <b>ignore</b> stragglers (track how many you drop, and alert if the fraction grows), or (2) <b>recalculate</b> the window with stragglers included and publish a correction (possibly retracting the earlier output).',
-        'A <span class="term">low watermark</span> — “no more messages older than t will arrive” — lets consumers wait for the watermark before declaring a window ready. But if timestamps come from clients, stragglers past the watermark remain possible.',
+        'Group events into one-minute windows by event time, and count the requests in each minute. You have some events from minute 37. Most new events now fall in minutes 38 and 39.',
+        'When do you declare minute 37 finished? You can never be sure. A <b>straggler</b> can still be buffered on another machine and arrive later. A quiet-period timeout is still a guess.',
+        'Two options. <b>Ignore</b> the stragglers, track how many you drop, and alert if that becomes a lot of data. Or <b>recalculate</b> the window and publish a correction. You may retract the previous output first.',
+        'A <span class="term">low watermark</span> says “from now on there will be no more messages with a timestamp earlier than t”. Consumers can wait for it before treating the window as ready. If clients generate the timestamps, you still cannot be sure nothing is pending, so a straggler older than the watermark can still show up.',
       ],
-      metrics: { rate: 120, win: 'minute 37' },
+      metrics: { rate: 'steady', win: 'minute 37' },
       scene: {
         timeline: {
           w: 36, span: [0, 10], axis: 'time →',
@@ -153,9 +165,9 @@ export default {
       tag: 'case',
       title: 'Whose clock are you using, anyway?',
       body: [
-        'Timestamping gets harder when events buffer at several points. A mobile app may log usage offline, then upload hours or days later; to any consumer, those events look like extreme stragglers.',
-        'The “true” timestamp should be the device clock at interaction time — but a user-controlled device clock may be wrong, accidentally or deliberately (Chapter 8 clock sync). The server-receipt timestamp is more trustworthy but less meaningful for the user’s actual action.',
-        'A practical fix: log three timestamps — event time (device clock), send time (device clock), and receive time (server clock) — to estimate the device/server clock offset and recover a corrected event time. Batch processing has exactly the same problem; it is just more visible in streaming.',
+        'Timestamps get harder when events sit in several buffers. A mobile app can record usage while offline, then upload hours or days later. To a consumer of that stream, those events are extreme stragglers.',
+        'The timestamp you want is when the user interaction happened, on the device’s clock. A clock on a user-controlled device is often untrustworthy. It may be set wrong by accident or on purpose (Chapter 8). The time the server received the event, on the server’s clock, is more likely to be accurate, and less meaningful as a description of the interaction.',
+        'One approach is to log three timestamps: when the event occurred, according to the device; when the device sent it, according to the device; and when the server received it, according to the server. If the network delay is negligible compared with the accuracy you need, those three let you estimate the offset between the two clocks, and so estimate when the event actually occurred. This assumes the device’s offset does not change between the event and the send. Batch jobs have the same problem. It is just easier to notice in a stream, because you are more aware of time passing.',
       ],
       scene: {
         timeline: {
@@ -175,14 +187,16 @@ export default {
       tag: 'solution',
       title: 'Four types of window',
       body: [
-        '<b>Tumbling</b>: fixed length, no overlap — every event in exactly one window (e.g. 10:03:00–10:03:59). <b>Hopping</b>: fixed length, overlapping by a smaller hop (e.g. a 5-minute window hopping every minute), smoothing the output; implementable as aggregated 1-minute tumbling windows.',
-        '<b>Sliding</b>: all events within some interval of <b>each other</b>, no fixed boundaries — two events 5 minutes apart land in the same window even if a tumbling/hopping scheme would have split them; implemented with a time-sorted buffer, evicting expired events. <b>Session</b>: no fixed duration at all — groups a user’s events until a gap of inactivity (e.g. 30 minutes) closes the session; common for website analytics.',
+        'A <b>tumbling</b> window has a fixed length, and every event belongs to exactly one window. With a 1-minute window, events from 10:03:00 to 10:03:59 are one window, and 10:04:00 to 10:04:59 are the next. Truncate each timestamp down to the minute (10:03:47 → 10:03:00) to assign it; rounding to the <i>nearest</i> minute would pull 10:03:31–10:03:59 into the wrong window.',
+        'A <b>hopping</b> window has a fixed length, and the windows overlap. A 5-minute window with a 1-minute hop covers 10:03:00–10:07:59, then 10:04:00–10:08:59. Build it from 1-minute tumbling windows, then aggregate adjacent ones.',
+        'A <b>sliding</b> window holds events that fall within some interval of each other. Events at 10:03:39 and 10:08:12 share a 5-minute sliding window, because they are less than 5 minutes apart. A fixed-boundary 5-minute window would not put those two together. Keep a buffer sorted by time, and drop events when they expire.',
+        'A <b>session</b> window has no fixed length. It groups one user’s events that occur close together, and it ends after a gap, for example 30 minutes. Website analytics does this often.',
       ],
-      metrics: { rate: 850, win: '5 min' },
+      metrics: { rate: 'steady', win: '5 min' },
       scene: {
         groups: {
           tumble: { x: 0, y: 0, label: 'Tumbling (1 min each)', cells: ['10:03', '10:04', '10:05'], cw: 4, tone: 'blue' },
-          hop: { x: 0, y: 5, label: 'Hopping (5 min, hop 1)', cells: ['10:03–07', '10:04–08'], cw: 7, tone: 'teal' },
+          hop: { x: 0, y: 5, label: 'Hopping (5 min, hop 1)', cells: ['10:03–10:07', '10:04–10:08'], cw: 7, tone: 'teal' },
           slide: { x: 0, y: 10, label: 'Sliding (events ≤5 min apart)', cells: ['10:03:39', '10:08:12'], cw: 6, tone: 'orange' },
           sess: { x: 0, y: 15, label: 'Session (ends after 30 min idle)', cells: ['click', 'click', { t: 'gap', tone: 'gray' }, 'click'], cw: 3, tone: 'violet' },
         },
@@ -193,8 +207,8 @@ export default {
       tag: 'recap',
       title: 'Recap: what streams are used for, and the trouble with time',
       body: [
-        'Stream processing powers CEP, analytics, materialized views, search-on-streams, and sits near (but distinct from) message passing/RPC.',
-        'Event time is what matters for correctness and determinism; processing time is simpler but misleads under lag. Watermarks and straggler handling decide when a window is “ready”; four window flavors (tumbling, hopping, sliding, session) answer “which window does this event belong to?”.',
+        'A stream operator can write a store, push to a person, or derive another stream. The uses in this part of the chapter are complex event processing, stream analytics, materialized views, and search over a stream. Message-passing actors look similar and are a different tool: concurrency and request-response, not an acyclic data pipeline.',
+        'Window by <b>event time</b> when the result has to match when things happened, and when you want a rerun to be deterministic. <b>Processing time</b> is simpler and misleads as soon as processing lags the event. A low watermark and a policy for stragglers decide when a window is ready. Tumbling, hopping, sliding, and session windows decide which events share a bucket.',
       ],
       compare: {
         head: ['Window', 'Boundaries', 'Use'],
@@ -211,7 +225,7 @@ export default {
         answer: 0,
         explain: 'The real request rate was steady; the processor just grouped the backlog it processed in one burst into one processing-time window, manufacturing a spike.',
       },
-      metrics: { rate: 850, win: '5 min' },
+      metrics: { rate: 'steady', win: '5 min' },
       scene: {
         nodes: {
           stream: { kind: 'stream', x: 0, y: 6, label: 'Event stream', sub: 'event-time stamped' },

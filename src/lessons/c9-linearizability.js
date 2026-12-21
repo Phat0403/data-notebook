@@ -6,7 +6,7 @@ export default {
   chapter: 9,
   order: 1,
   title: 'Linearizability: One Copy of the Data',
-  summary: 'From weak eventual consistency to the strongest common model: make a replicated system behave as if there were a single copy.',
+  summary: 'Linearizability makes replicas look like one copy. It is a recency guarantee, not serializability.',
   minutes: 16,
   level: 'intermediate',
   pages: '311–320',
@@ -17,20 +17,20 @@ export default {
     { id: 'copies', label: 'Copies seen', icon: 'Copy' },
   ],
   goals: [
-    { text: 'Why eventual consistency is a weak guarantee that is hard to program against', step: 2 },
-    { text: 'The idea of linearizability: the illusion of a single copy, a recency guarantee', step: 4 },
-    { text: 'Read register timing diagrams: concurrent reads may return old or new values', step: 6 },
-    { text: 'The atomic flip: once any read sees the new value, all later reads must too', step: 7 },
-    { text: 'Linearizability vs serializability, and strict serializability', step: 9 },
+    { text: 'Eventual consistency only says replicas converge at some unknown time.', step: 2 },
+    { text: 'Linearizability means one copy: a later read sees the latest write.', step: 4 },
+    { text: 'A read that overlaps a write may return the old value or the new one.', step: 6 },
+    { text: 'After a read returns the new value, later reads cannot go back unless another write changes it.', step: 7 },
+    { text: 'Strict serializability requires a serial order of transactions that respects real time.', step: 9 },
   ],
   steps: [
     {
       short: 'Abstractions',
       tag: 'setup',
-      title: 'Find general abstractions, implement them once',
+      title: 'Two servers claim to be leader. Which one can take writes?',
       body: [
-        'Chapter 8 showed everything that breaks: lost, reordered, duplicated and delayed packets, approximate clocks, nodes that pause or crash. Transactions (Chapter 7) hid crashes, concurrency and bad disks behind one abstraction. This chapter looks for abstractions that hide distributed-systems problems.',
-        'The most important one is <span class="term">consensus</span>: getting all nodes to agree on something. For example, after a leader dies the remaining nodes must elect exactly one new leader. Two nodes that both think they lead is <span class="term">split brain</span>, which often loses data.',
+        'A stops answering. B and C elect C. But A was only cut off, and some clients can still reach it. If A and C both confirm a sale of the last seat, the cluster has a <span class="term">split brain</span>.',
+        '<span class="term">Consensus</span> lets nodes agree on a decision, such as who leads a given term. The old leader may not know it lost authority. The system must also prevent it from committing conflicting writes.',
       ],
       metrics: { model: '?', copies: '—' },
       scene: {
@@ -48,10 +48,10 @@ export default {
       tag: 'problem',
       title: 'Eventual consistency: replicas converge… sometime',
       body: [
-        'Look at two replicas at the same instant and they often disagree, whatever the replication method. Most replicated databases promise at least <span class="term">eventual consistency</span>: stop writing, wait some unspecified time, and all reads return the same value. A better name might be <span class="term">convergence</span>.',
-        'It is a <b>very weak</b> guarantee: nothing says <i>when</i>. Until then reads may return anything or nothing. Write a value and read it back right away, and the read may go to another replica and miss your write.',
+        'You save x=1, get “ok,” then read x=0 from Replica 2. <span class="term">Eventual consistency</span> promises convergence: if writes stop and communication recovers, replicas eventually agree.',
+        'Nothing says when that happens. Until then a read may return anything, or nothing. Write a value and read it back at once, and the read can miss your write on another replica.',
       ],
-      callout: { kind: 'warn', text: 'The edge cases only show up during faults (a network interruption) or at high concurrency, so the bugs are subtle and hard to find by testing.' },
+      callout: { kind: 'warn', text: 'The bad cases show up on a network break or under high concurrency. Tests often miss them.' },
       metrics: { model: 'Eventual', copies: 2 },
       bad: ['model'],
       scene: {
@@ -74,8 +74,8 @@ export default {
       tag: 'insight',
       title: 'Stronger guarantees cost something',
       body: [
-        'Eventual consistency is unlike a variable in a single-threaded program: assign it, read it back, and you never expect the old value or a failure. A database looks like a variable, but its semantics are far more complicated.',
-        'Stronger consistency models are easier to use correctly, but may have worse performance or tolerate fewer faults. They resemble the isolation-level hierarchy of Chapter 7, but the concerns are mostly independent: <b>isolation</b> is about races between concurrent transactions; <b>distributed consistency</b> is about coordinating replica state despite delays and faults.',
+        'A variable in one thread does not do this. You write it, you read it, and you do not get the old value. A database looks like that variable. Its rules are not the same.',
+        'Stronger models are easier to use. They may be slower, or they may survive fewer faults. <b>Isolation</b> is about races between transactions. <b>Distributed consistency</b> is about replica state under delay and faults.',
       ],
       metrics: { model: 'Choose', copies: '—' },
       scene: {
@@ -89,7 +89,7 @@ export default {
             { t: 'linearizable', tone: 'green' }, { t: 'causal', tone: 'amber' }, { t: 'eventual', tone: 'red' },
           ] },
         },
-        notes: [{ x: 26, y: 13.5, w: 13, text: 'Stronger = easier to use, slower / less fault-tolerant.' }],
+        notes: [{ x: 26, y: 13.5, w: 13, text: 'Stronger guarantees can cost latency or availability.' }],
       },
     },
     {
@@ -97,8 +97,8 @@ export default {
       tag: 'technique',
       title: 'Linearizability: pretend there is only one copy',
       body: [
-        '<span class="term">Linearizability</span> (also atomic, strong, immediate or external consistency) makes the system <b>appear as if there were a single copy of the data</b>, with every operation on it atomic. There may be many replicas, but the application cannot tell.',
-        'As soon as one client\'s write completes, every client reading afterwards must see it, not a stale cache or replica. Linearizability is a <span class="term">recency guarantee</span>.',
+        'For <span class="term">linearizability</span>, imagine one copy of x. Place each operation at a single instant between its request and response. Can every read return the value of the last write before that instant?',
+        'If A gets “ok” for x=1 before B starts reading, B cannot see the earlier x=0 unless another write changes x back. That real-time constraint is the <span class="term">recency guarantee</span>.',
       ],
       metrics: { model: 'Linearizable', copies: 1 },
       good: ['model', 'copies'],
@@ -121,8 +121,8 @@ export default {
       tag: 'case',
       title: 'Figure 9-1: the World Cup final',
       body: [
-        'Alice and Bob sit in the same room checking the 2014 World Cup final. The referee\'s final score (Germany 1, Argentina 0) reaches the leader and Follower 1, and Alice sees it and tells Bob.',
-        'Bob hits reload <b>after</b> hearing her, but his request hits the lagging Follower 2: the game is "still playing". Had they reloaded simultaneously, different answers would be fine. Bob knows his query began <i>after</i> Alice\'s completed, so a stale result violates linearizability.',
+        'Alice and Bob are in the same room for the 2014 World Cup final. Germany 1, Argentina 0 reaches the leader and Follower 1. Alice sees it and tells Bob.',
+        'Bob reloads <b>after</b> he hears her. His request hits lagging Follower 2, which still says the game is playing. Simultaneous reloads may differ. His query started <i>after</i> hers finished, so the stale page breaks linearizability.',
       ],
       metrics: { model: 'Violated', copies: 2 },
       bad: ['model'],
@@ -132,8 +132,8 @@ export default {
           lanes: [L('ref', 'Referee', 'user'), L('ld', 'Leader', 'db'), L('f1', 'Follower 1', 'db'), L('f2', 'Follower 2', 'db'), L('al', 'Alice', 'phone'), L('bo', 'Bob', 'phone')],
           items: [
             { msg: 'insert score', lane: 'ref', to: 'ld', t: 0.3, t2: 1.3, tone: 'orange' },
-            { msg: '', lane: 'ld', to: 'f1', t: 1.5, t2: 2.4, tone: 'teal' },
-            { msg: '', lane: 'ld', to: 'f2', t: 1.5, t2: 8.8, tone: 'teal' },
+            { msg: 'replicate', lane: 'ld', to: 'f1', t: 1.5, t2: 2.4, tone: 'teal' },
+            { msg: 'replicate (late)', lane: 'ld', to: 'f2', t: 1.5, t2: 8.8, tone: 'teal' },
             { msg: 'select', lane: 'al', to: 'f1', t: 2.8, t2: 3.6, tone: 'blue' },
             { msg: '1–0', lane: 'f1', to: 'al', t: 3.8, t2: 4.6, tone: 'green' },
             { msg: '"Germany won!"', lane: 'al', to: 'bo', t: 4.8, t2: 5.5, tone: 'pink' },
@@ -148,10 +148,10 @@ export default {
       tag: 'technique',
       title: 'Figure 9-2: reads concurrent with a write',
       body: [
-        'Clients A, B, C use one key x, called a <span class="term">register</span> (a key, a row or a document). Each bar runs from sending the request to receiving the response; the database processed it somewhere inside the bar. x starts at 0 and C writes 1.',
-        'A read that <b>ends before</b> the write starts must return 0. A read that <b>starts after</b> the write ends must return 1. Reads that <b>overlap</b> the write are concurrent with it and may return 0 or 1.',
+        'Clients A, B, and C share one key x, a <span class="term">register</span>: one key, one row, or one document. Each bar runs from request to response. The database handled it somewhere inside the bar. x starts at 0. C writes 1.',
+        'A read that <b>ends before</b> the write starts must return 0. A read that <b>starts after</b> the write ends must return 1. A read that <b>overlaps</b> the write may return 0 or 1.',
       ],
-      callout: { kind: 'book', text: 'Footnote: the horizontal axis assumes a global clock. That is fine for analysing an algorithm, as long as the algorithm itself cannot access it.' },
+      callout: { kind: 'book', text: 'The time axis pretends there is one global clock. That is fine for analysis, if the algorithm cannot read that clock.' },
       metrics: { model: 'Regular?', copies: 2 },
       scene: {
         timeline: {
@@ -171,10 +171,11 @@ export default {
     {
       short: 'Atomic flip',
       tag: 'solution',
-      title: 'Figure 9-3: once anyone sees 1, everyone must',
+      title: 'Figure 9-3: can the next read go back to 0?',
       body: [
-        'If concurrent reads could return either value, readers might see x flip 0 → 1 → 0 → 1 while the write is in progress. That model is a <span class="term">regular register</span>, not a single copy.',
-        'Linearizability adds: there is <b>one point in time</b>, inside the write\'s bar, where x atomically flips. After any read returns 1, every later read, on any client, returns 1, <b>even though the write has not finished</b>. A reads 1, then B starts a read, so B must get 1. It is Alice and Bob again.',
+        'If an overlapping read may return either value, readers can see x flip 0, then 1, then 0, then 1 during one write. That is a <span class="term">regular register</span>, not one copy.',
+        'Linearizability picks <b>one moment</b> inside the write\'s bar where x flips. After any read returns 1, every later read returns 1, <b>even if the write has not finished</b>.',
+        'A returns 1 at 4.6. B starts at 5, so B must get 1. A read that started before 4.6 could still return 0 if it overlapped the flip, even if its response arrived last.',
       ],
       metrics: { model: 'Linearizable', copies: 1 },
       good: ['model'],
@@ -190,7 +191,7 @@ export default {
             { bar: 'read ⇒ 1', lane: 'b', t: 5, t2: 6.6, tone: 'violet' },
             { bar: 'write(x, 1) ⇒ ok', lane: 'c', t: 2.4, t2: 8.4, tone: 'orange' },
             { mark: 'x flips 0→1', t: 3.6, tone: 'violet' },
-            { msg: 'must also see 1', lane: 'a', to: 'b', t: 3.6, t2: 4.5, tone: 'violet' },
+            { msg: 'must also see 1', lane: 'a', to: 'b', t: 4.6, t2: 5, tone: 'violet' },
           ],
         },
       },
@@ -200,16 +201,16 @@ export default {
       tag: 'insight',
       title: 'Figure 9-4: joining the dots forward in time',
       body: [
-        'Add <code>cas(x, v_old, v_new)</code>, an atomic <span class="term">compare-and-set</span> that writes only if x still equals v_old. Mark the moment each operation takes effect and join the markers: they must form a valid register history and <b>always move forward in time</b>.',
-        'Things that are allowed: B\'s read returns 1 even though it was sent before D\'s and A\'s writes (the requests were concurrent), and B sees 1 before A gets its "ok" (the response was delayed). D\'s <code>cas(x,0,3)</code> fails because x is no longer 0. What is <b>not</b> allowed: B\'s final read returns 2 after A already read 4.',
+        '<code>cas(x, v_old, v_new)</code> is an atomic <span class="term">compare-and-set</span>. It writes v_new only while x is still v_old. Mark when each operation takes effect. Those marks must be a valid register history, and they must <b>move forward in time</b>.',
+        'B may read 1 even if that read was sent before A and D wrote, because the three requests overlap. B may see 1 before A\'s "ok" arrives, because the reply was delayed. D\'s <code>cas(x, 0, 3)</code> fails: x is no longer 0. B must not read 2 after A has already read 4.',
       ],
-      callout: { kind: 'tip', text: 'You can test linearizability (expensively) by recording all request/response timings and checking whether some valid sequential order fits them.' },
+      callout: { kind: 'tip', text: 'Record every request and response time, then check that some valid order fits. The check is expensive.' },
       metrics: { model: 'Violated', copies: 2 },
       bad: ['model'],
       scene: {
         timeline: {
           w: 40, span: [0, 12],
-          lanes: [L('a', 'Client A'), L('b', 'Client B'), L('c', 'Client C'), L('d', 'Client D'), L('db', 'Database', 'db')],
+          lanes: [L('a', 'Client A'), L('b', 'Client B'), L('c', 'Client C'), L('d', 'Client D')],
           items: [
             { bar: 'write(x,1)', lane: 'a', t: 1, t2: 3.6, tone: 'orange' },
             { bar: 'read ⇒ 4', lane: 'a', t: 8.2, t2: 9.6, tone: 'green' },
@@ -221,8 +222,6 @@ export default {
             { bar: 'cas(2,4)', lane: 'c', t: 7.8, t2: 11.2, tone: 'orange' },
             { bar: 'write(x,0)', lane: 'd', t: 0.6, t2: 2.2, tone: 'orange' },
             { bar: 'cas(0,3)⇒err', lane: 'd', t: 4.4, t2: 7.2, tone: 'red' },
-            { op: 'x=0', lane: 'db', t: 1.3 }, { op: 'x=1', lane: 'db', t: 2 }, { op: 'read', lane: 'db', t: 3.1 },
-            { op: 'x=2', lane: 'db', t: 5 }, { op: 'x=4', lane: 'db', t: 8.6 }, { op: 'read', lane: 'db', t: 9.4 },
           ],
         },
       },
@@ -232,8 +231,9 @@ export default {
       tag: 'tradeoff',
       title: 'Linearizability is not serializability',
       body: [
-        '<span class="term">Serializability</span> is an <b>isolation property of transactions</b> touching many objects: they behave as if run in <i>some</i> serial order, which may differ from the real order. <b>Linearizability</b> is a <b>recency guarantee on single-object</b> reads and writes; it does not group operations, so it does not prevent write skew on its own.',
-        'Having both is <span class="term">strict serializability</span> (strong one-copy serializability, strong-1SR). Two-phase locking and actual serial execution are typically linearizable. <b>Serializable snapshot isolation is not</b>: reading from a consistent snapshot means deliberately not seeing newer writes.',
+        'Two doctors each check that the other is on call, then update separate rows to go off duty. Each read and write can be linearizable, yet both doctors leave. This is <b>write skew</b>.',
+        '<span class="term">Serializability</span> requires the whole transactions to behave as if run one at a time. The second doctor would see the first leave. <span class="term">Strict serializability</span> also puts a transaction that finished before another began first.',
+        'Check the scope of the promise. A query inside a transaction using serializable snapshot isolation (SSI) may miss a write completed after the snapshot but before the query. The query looks stale in isolation, yet the overlapping transactions may still have a valid real-time order.',
       ],
       metrics: { model: 'Different', copies: '—' },
       compare: {
@@ -246,8 +246,8 @@ export default {
       },
       scene: {
         groups: {
-          ser: { x: 0, y: 2, dir: 'col', cw: 15, ch: 2.4, gap: 0.5, label: 'Implementation', cells: [{ t: '2PL', tone: 'green' }, { t: 'Serial execution', tone: 'green' }, { t: 'SSI', tone: 'red' }] },
-          lin: { x: 20, y: 2, dir: 'col', cw: 14, ch: 2.4, gap: 0.5, label: 'Linearizable?', cells: [{ t: 'typically yes', tone: 'green' }, { t: 'typically yes', tone: 'green' }, { t: 'no — snapshot', tone: 'red', mark: 'hit' }] },
+          ser: { x: 0, y: 2, dir: 'col', cw: 15, ch: 2.4, gap: 0.5, label: 'Unit being ordered', cells: [{ t: 'Register operations', tone: 'blue' }, { t: 'Transactions', tone: 'green' }, { t: 'Transactions', tone: 'violet' }] },
+          lin: { x: 20, y: 2, dir: 'col', cw: 14, ch: 2.4, gap: 0.5, label: 'Required order', cells: [{ t: 'Single copy + real time', tone: 'blue' }, { t: 'Some serial order', tone: 'green' }, { t: 'Serial + real time', tone: 'violet', mark: 'hit' }] },
         },
         links: { s1: { from: 'ser.0', to: 'lin.0', heads: 'none', dash: true }, s2: { from: 'ser.1', to: 'lin.1', heads: 'none', dash: true }, s3: { from: 'ser.2', to: 'lin.2', heads: 'none', dash: true } },
       },
@@ -257,7 +257,7 @@ export default {
       tag: 'recap',
       title: 'Recap: what makes a system linearizable',
       body: [
-        'Eventual consistency only promises convergence at an unknown time. Linearizability gives the illusion of one copy: each operation takes effect atomically at a single point between its request and response, and those points move forward in time.',
+        'Eventual consistency only says replicas converge at an unknown time. Linearizability is one copy: each operation takes effect at one point between request and response, and those points move forward in time.',
       ],
       metrics: { model: 'Linearizable', copies: 1 },
       good: ['model'],
@@ -267,11 +267,11 @@ export default {
           ['Read ends before write starts', 'Old value'],
           ['Read starts after write ends', 'New value'],
           ['Read overlaps write', 'Either, but no flip back once anyone saw new'],
-          ['Snapshot read (SSI)', 'Not linearizable'],
+          ['Query using an earlier snapshot', 'May miss a write completed before the query began'],
         ],
       },
       quiz: {
-        q: 'Client C is still writing x=1. Client A has just read 1. Client B starts a read after A\'s read finished. In a linearizable system B must get…',
+        q: 'The only write changes x from 0 to 1 and is still in progress. A has just read 1. B starts a read after A finishes. What must B’s successful linearizable read return?',
         options: ['0 or 1, since B overlaps the write', '1', '0, because the write has not completed', 'An error until the write completes'],
         answer: 1,
         explain: 'Once any read has returned the new value, every read that starts later must also return it, even while the write is still in progress (Figure 9-3).',

@@ -9,8 +9,8 @@ export default {
   id: 'u-cart',
   chapter: 'U',
   order: 3,
-  title: 'An Always-Writable Shopping Cart',
-  summary: '“Add to cart” must never fail, even when a datacenter link breaks. Trade consistency for availability — and merge the conflicts.',
+  title: 'Keeping a Shopping Cart Writable During Outages',
+  summary: 'Accept cart updates during a network split when enough nodes respond. Then merge edits without losing an item.',
   minutes: 12,
   level: 'advanced',
   pages: '',
@@ -34,10 +34,10 @@ export default {
       tag: 'case',
       title: 'Availability beats freshness for carts',
       body: [
-        'A customer adding an item must <b>always succeed</b> — a failed add-to-cart is lost revenue (Chapter 1: Amazon measured 1% sales per 100 ms). Seeing a slightly stale cart for a moment is acceptable.',
-        'A single leader would reject writes when it is unreachable. That points to <span class="term">leaderless replication</span>, the approach Amazon’s Dynamo used for exactly this.',
+        'A customer adds an item while the link to the leader is down. With one fixed leader, the client cannot complete the write through a follower.',
+        'This design prioritizes accepting updates over showing the freshest cart. Like Amazon’s Dynamo, it uses <span class="term">leaderless replication</span>: several replicas can accept the write. It still needs enough reachable nodes.',
       ],
-      metrics: { nwr: '—', avail: 'must be 100%', cart: '—' },
+      metrics: { nwr: '—', avail: 'blocked', cart: '—' },
       scene: {
         nodes: {
           c: { kind: 'user', icon: 'ShoppingCart', tone: 'amber', x: 0, y: 6, label: 'Customer' },
@@ -52,7 +52,7 @@ export default {
       tag: 'technique',
       title: 'Partition carts by hash of customer id',
       body: [
-        'Carts are independent per customer, so partition by <b>hash of customer id</b> (Chapter 6): load spreads evenly and we only ever look up a cart by key, so losing range queries costs nothing.',
+        'Carts are independent per customer, so partition by <b>hash of customer id</b> (Chapter 6): we only look up one cart at a time. Hashing spreads distinct keys across partitions, but a single hot cart still hits one partition.',
         'Each partition is replicated to <b>n = 3</b> nodes, chosen around the hash ring.',
       ],
       metrics: { nwr: 'n=3', avail: '—', cart: '—' },
@@ -72,8 +72,9 @@ export default {
       tag: 'technique',
       title: 'Write to w, read from r, with w + r > n',
       body: [
-        'The client sends each write to all 3 replicas and waits for <b>w = 2</b> acks; reads query all and wait for <b>r = 2</b>. Because w + r &gt; n, every read overlaps at least one replica with the latest write.',
-        'Stale replicas are fixed by <span class="term">read repair</span> and a background <span class="term">anti-entropy</span> process.',
+        'Write to three home replicas and wait for two acknowledgments (<b>w = 2</b>). Read from the same three and wait for two replies (<b>r = 2</b>). If A and B accepted the write, even a read from B and C reaches B.',
+        'With a fixed set of <b>n = 3</b> replicas, <b>w + r &gt; n</b> ensures overlap. It does not resolve concurrent writes or guarantee the latest value after data loss.',
+        'A read can copy a newer version to a stale replica (<span class="term">read repair</span>). A background comparison can fix rarely read keys too (<span class="term">anti-entropy</span>).',
       ],
       metrics: { nwr: '3 / 2 / 2', avail: '1 node down OK', cart: '[book]' },
       good: ['avail'],
@@ -89,12 +90,12 @@ export default {
       tag: 'tradeoff',
       title: 'Network split? Use a sloppy quorum',
       body: [
-        'A link failure cuts the customer off from 2 of the 3 home replicas. A strict quorum would reject the write.',
-        'With a <span class="term">sloppy quorum</span> the write goes to any reachable nodes (here 4 and 5), which keep it as a <b>hint</b>. When the network heals, <span class="term">hinted handoff</span> delivers it home.',
-        'Writes stay available — but a read may no longer see the latest write, even with w + r &gt; n.',
+        'Nodes 1 and 2 are unreachable. Node 3 alone cannot meet the two-acknowledgment requirement.',
+        'A <span class="term">sloppy quorum</span> lets nodes 4 and 5 temporarily store copies for the missing nodes. Any two eligible acknowledgments suffice. After recovery, <span class="term">hinted handoff</span> sends the copies home.',
+        'If only 4 and 5 have acknowledged, a read from 1 and 2 can miss the update. The arithmetic did not change. The set of nodes did.',
       ],
       changes: ['+ Nodes 4–5 accept writes for others', '+ Hinted handoff on recovery'],
-      metrics: { nwr: '3 / 2 / 2 (sloppy)', avail: '100%', cart: '[book, pen]' },
+      metrics: { nwr: '3 / 2 / 2 (sloppy)', avail: '2 acks needed', cart: '[book, pen]' },
       good: ['avail'],
       scene: {
         zones: [{ x: 10, y: -3, w: 20, h: 20, label: 'Home replicas', tone: 'gray' }],
@@ -116,7 +117,7 @@ export default {
         'On the phone, the customer adds <b>milk</b>; on the laptop, at the same time, adds <b>eggs</b>. Neither write knew about the other — they are <span class="term">concurrent</span> (no happens-before relation).',
         'Different replicas receive them in different orders. Which one is “the” cart?',
       ],
-      metrics: { nwr: '3 / 2 / 2', avail: '100%', cart: '? ' },
+      metrics: { nwr: '3 / 2 / 2', avail: '2 acks needed', cart: '? ' },
       bad: ['cart'],
       scene: {
         timeline: {
@@ -141,7 +142,7 @@ export default {
         'Each replica tracks a <span class="term">version vector</span>. A write carries the vector it last read; the replica overwrites only values that write has seen, and keeps the rest as concurrent <span class="term">siblings</span>.',
         'On the next read the client gets both siblings and <b>merges</b> them: for a cart, take the union → [book, pen, milk, eggs]. That is Dynamo’s cart design.',
       ],
-      metrics: { nwr: '3 / 2 / 2', avail: '100%', cart: 'milk + eggs ✓' },
+      metrics: { nwr: '3 / 2 / 2', avail: '2 acks needed', cart: 'milk + eggs ✓' },
       good: ['cart'],
       scene: {
         groups: {
@@ -158,9 +159,9 @@ export default {
       title: 'Deletes need tombstones; clocks can’t decide',
       body: [
         'Union-merge has a catch: an item removed on one device reappears if the other sibling still has it. Removal must be recorded as a <span class="term">tombstone</span> so the merge knows to drop it.',
-        'Why not just keep the write with the latest timestamp (last write wins)? Chapter 8: clocks on different devices drift and jump, so LWW <b>silently drops</b> one of two concurrent adds — fine for a cache, wrong for a cart.',
+        '<b>Last write wins</b> drops one of two concurrent edits even with perfect clocks. Clock skew can also make an earlier write look newer. Neither behavior preserves both additions.',
       ],
-      metrics: { nwr: '3 / 2 / 2', avail: '100%', cart: 'no lost adds' },
+      metrics: { nwr: '3 / 2 / 2', avail: '2 acks needed', cart: 'no lost adds' },
       scene: {
         nodes: {
           lww: { kind: 'clock', x: 0, y: 4, label: 'Last write wins', tags: [{ text: 'drops eggs ✕', tone: 'red' }] },
@@ -173,7 +174,7 @@ export default {
       short: 'Recap',
       tag: 'recap',
       title: 'Recap: availability first, merge later',
-      body: ['When writes must never fail, accept them anywhere and reconcile concurrent versions explicitly.'],
+      body: ['Temporary replicas can keep writes available during a split. The price is stale reads and an explicit rule for merging concurrent versions.'],
       compare: {
         head: ['Decision', 'Choice', 'Cost'],
         rows: [
@@ -189,7 +190,7 @@ export default {
         answer: 1,
         explain: 'LWW resolves concurrency by throwing writes away. With unsynchronized clocks the “winner” is effectively random. Version vectors detect concurrency so both can be merged.',
       },
-      metrics: { nwr: '3 / 2 / 2', avail: '100%', cart: 'merged' },
+      metrics: { nwr: '3 / 2 / 2', avail: '2 acks needed', cart: 'merged' },
       scene: { nodes: { c: { kind: 'client', x: 0, y: 6, label: 'Cart service' }, ...ring() }, links: { a: { from: 'c', to: 'n1' }, b: { from: 'c', to: 'n2' }, d: { from: 'c', to: 'n3' } }, flows: [{ link: 'a', kind: 'write' }, { link: 'b', kind: 'write' }, { link: 'd', kind: 'write' }] },
     },
   ],

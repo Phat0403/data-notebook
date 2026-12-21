@@ -29,11 +29,11 @@ export default {
       tag: 'setup',
       title: 'Services, batch jobs and stream processors',
       body: [
-        'A <span class="term">service</span> (online system) waits for a request and answers as fast as it can; <b>response time</b> and availability matter most.',
-        'A <span class="term">batch processing</span> system (offline) takes a large, fixed input, runs a job for minutes to days, and produces output. Nobody waits on it, so jobs are often scheduled (say, daily) and judged by <b>throughput</b>.',
-        '<span class="term">Stream processing</span> (near-real-time) sits between them: it consumes inputs like a batch job, but handles events shortly after they happen. That is Chapter 11.',
+        'One request for <code>/favicon.ico</code> creates three different jobs. Which one has a deadline measured in milliseconds?',
+        'The <span class="term">service</span> returns the icon while the browser waits. Track response time and availability. A <span class="term">stream processor</span> can update a live traffic chart as each request arrives. Track how far the chart lags behind.',
+        'A nightly <span class="term">batch job</span> reads a fixed set of logs and ranks yesterday’s URLs. Track throughput (records processed per second) and whether the report finishes before morning.',
       ],
-      callout: { kind: 'book', text: 'Batch processing is old: Hollerith tabulators in the 1890 US Census, and IBM card sorters in the 1940s–50s look uncannily like MapReduce.' },
+      callout: { kind: 'book', text: 'Batch processing is older than programmable computers. Hollerith machines tabulated the 1890 US Census. IBM card sorters of the 1940s and 1950s look uncannily like MapReduce.' },
       scene: {
         nodes: {
           u: { kind: 'user', x: 0, y: 2, label: 'User waits' },
@@ -41,7 +41,7 @@ export default {
           in: { kind: 'disk', x: 0, y: 11, label: 'Fixed input', sub: 'bounded' },
           job: { kind: 'batch', x: 11, y: 11, label: 'Batch job', sub: 'offline', tags: [{ text: 'throughput', tone: 'green' }] },
           out: { kind: 'file', x: 22, y: 11, label: 'Output' },
-          ev: { kind: 'stream', x: 0, y: 19, label: 'Events', sub: 'never-ending' },
+          ev: { kind: 'stream', x: 0, y: 19, label: 'Events', sub: 'as they happen' },
           sp: { kind: 'worker', x: 11, y: 19, label: 'Stream job', sub: 'nearline' },
           o2: { kind: 'file', x: 22, y: 19, label: 'Output' },
         },
@@ -54,13 +54,14 @@ export default {
       tag: 'setup',
       title: 'One nginx access-log line',
       body: [
-        'A web server appends a line per request. In nginx’s default format the fields are <code>$remote_addr - $remote_user [$time_local] "$request" $status $body_bytes_sent "$http_referer" "$http_user_agent"</code>.',
-        'The book’s example: on 27 Feb 2015 at 17:55:11 UTC, client <code>216.58.210.78</code> (not authenticated, so <code>-</code>) fetched <code>/css/typography.css</code>, got status 200 and 3377 bytes, embedded in martin.kleppmann.com, using Chrome 40.',
+        'A web server appends one line each time it serves a request. nginx’s default format is <code>$remote_addr - $remote_user [$time_local] "$request" $status $body_bytes_sent "$http_referer" "$http_user_agent"</code>.',
+        'The example records a successful request for <code>/css/typography.css</code> from <code>216.58.210.78</code>. The status is 200 and the response body is 3,377 bytes. A dash in the user field means nginx recorded no authenticated user.',
+        'Why is the path field 7? Splitting on whitespace gives the IP, two dashes, two parts of the timestamp, then the method and path. A different log format can silently change the field number. Inspect a sample before counting.',
       ],
       scene: {
         nodes: { web: { kind: 'server', x: 0, y: 5, label: 'nginx' }, log: { kind: 'log', x: 10, y: 5, label: 'access.log', sub: 'append-only' } },
         groups: {
-          line: { x: 16, y: 1, label: 'fields of one line (awk numbers them by whitespace)', dir: 'col', cw: 14, cells: [
+          line: { x: 16, y: 1, label: 'whitespace fields (awk $1, $2, …)', dir: 'col', cw: 16, cells: [
             { t: '$1  216.58.210.78', sub: 'remote_addr' },
             { t: '$4  [27/Feb/2015:17:55:11', sub: 'time_local' },
             { t: '$7  /css/typography.css', tone: 'amber', mark: 'hit', sub: 'requested URL' },
@@ -77,11 +78,12 @@ export default {
       tag: 'technique',
       title: 'Top 5 pages in one line of shell',
       body: [
-        '<code>cat access.log | awk \'{print $7}\' | sort | uniq -c | sort -r -n | head -n 5</code>',
-        '<code>awk</code> keeps field 7 (the URL). <code>sort</code> makes identical URLs adjacent. <code>uniq -c</code> collapses adjacent duplicates and counts them. <code>sort -r -n</code> ranks by count, largest first. <code>head</code> keeps 5.',
-        'It chews through gigabytes in seconds and is easy to tweak: <code>\'$7 !~ /\\.css$/ {print $7}\'</code> skips CSS; <code>{print $1}</code> counts client IPs instead.',
+        '<code>cat /var/log/nginx/access.log | awk \'{print $7}\' | sort | uniq -c | sort -r -n | head -n 5</code>',
+        '<code>awk</code> prints field 7, the requested URL. <code>sort</code> puts copies of the same URL on adjacent lines. <code>uniq -c</code> drops those repeated lines and prints a count for each distinct URL.',
+        'The second <code>sort -r -n</code> orders the lines by that count, largest first. <code>head -n 5</code> keeps five lines and discards the rest.',
+        'Change the key to <code>$1</code> to count client IPs. To count paths instead of full request targets, strip the query string first: <code>/shop?a=1</code> and <code>/shop?a=2</code> otherwise get separate counts.',
       ],
-      callout: { kind: 'tip', text: 'Many analyses take minutes with awk, sed, grep, sort, uniq and xargs — and run surprisingly fast.' },
+      callout: { kind: 'tip', text: 'Two sorts, two questions. Which requests belong together? Sort by URL. Which group is biggest? Sort by count. The example ranks /favicon.ico first with 4,189 hits, so check whether static assets belong in your report.' },
       metrics: { hits: 4189, distinct: 5 },
       scene: {
         nodes: {
@@ -100,8 +102,9 @@ export default {
       tag: 'technique',
       title: 'The same job as a Ruby script',
       body: [
-        'You could instead write a small program: keep a hash table <code>counts</code> (default 0), take <code>line.split[6]</code> as the URL, increment its counter, then sort by count descending and print the top 5.',
-        'It is less concise but readable; preferring one is partly taste. The real difference is not syntax but <b>execution flow</b> — visible once the input is large.',
+        'A small Ruby program does the same job. <code>counts</code> is a hash table whose counters start at 0. For each line, <code>line.split[6]</code> is the URL (Ruby arrays are zero-based, so index 6 is field 7).',
+        'The script adds 1, sorts by count descending, and prints the top 5. It is less concise than the pipeline, and which you prefer is partly taste.',
+        'The important difference is not the syntax. It is the <b>execution flow</b>, and that shows up when the log is large.',
       ],
       scene: {
         nodes: { log: { kind: 'log', x: 0, y: 6, label: 'access.log' }, rb: { kind: 'app', x: 11, y: 6, label: 'Ruby script', sub: 'one process' }, top: { kind: 'chart', x: 32, y: 6, label: 'Top 5' } },
@@ -115,9 +118,9 @@ export default {
       tag: 'tradeoff',
       title: 'Sorting vs in-memory aggregation',
       body: [
-        'The Ruby script’s <span class="term">working set</span> (memory it needs random access to) grows only with the number of <b>distinct</b> URLs: a million hits on one URL still cost one entry. For most small and mid-sized sites, that fits in ~1 GB — fine even on a laptop.',
-        'If the working set exceeds memory, sorting wins: sort chunks in memory, write them as segment files, then merge — the same idea as SSTables and LSM-trees. Mergesort’s sequential access suits disks.',
-        'GNU <code>sort</code> spills to disk automatically and parallelizes across cores, so the pipeline scales; the bottleneck becomes reading the input from disk.',
+        'A million requests for one URL need just one counter. Add a unique tracking parameter to every request and the same log now needs a million entries.',
+        'The hash table’s <span class="term">working set</span> includes the distinct keys, counters and table overhead. If it fits in RAM, count in one pass and rank only the distinct entries.',
+        'If it does not fit, GNU <code>sort</code> can sort chunks in memory, write them to temporary files and merge them sequentially. That trades extra disk space and I/O for bounded memory, much like merging SSTables.',
       ],
       scene: {
         nodes: {
@@ -139,8 +142,9 @@ export default {
       tag: 'insight',
       title: 'Do one thing well, and expect to be composed',
       body: [
-        'Doug McIlroy (1964) wanted to connect programs “like [a] garden hose”. The 1978 <span class="term">Unix philosophy</span>: (1) make each program do one thing well; (2) expect output to become input to an unknown program — no clutter, no binary formats, no interactive input; (3) try software early, within weeks, and throw away clumsy parts; (4) build tools rather than use unskilled help.',
-        'Automation, rapid prototyping, incremental iteration — it sounds like today’s Agile and DevOps. <code>sort</code> is the example: a better sort than most standard libraries, yet nearly useless alone. Its authors resisted adding <code>uniq</code> as a feature.',
+        'How would you count requests by country without changing <code>sort</code>? Insert a tool that reads IP addresses and writes one country code per line.',
+        '<b>Do one thing well.</b> Let one program translate addresses, another sort, and another count adjacent matches. Keep diagnostics on stderr so they never become bogus country codes.',
+        'The Unix philosophy also favors trying an early version, replacing awkward parts and automating repetitive work. Test the translator on a few known addresses before feeding it a day of logs.',
       ],
       scene: {
         nodes: {
@@ -158,10 +162,12 @@ export default {
       tag: 'technique',
       title: 'A uniform interface, and logic separated from wiring',
       body: [
-        '<span class="term">Uniform interface</span>: everything is a file descriptor — an ordered sequence of bytes. Files, pipes, sockets, <code>/dev/audio</code> all plug together. By convention it is ASCII text with <code>\\n</code>-separated records (0x1E, the ASCII record separator, would arguably be better). Field parsing is vaguer: whitespace, tabs, CSV… and <code>{print $7}</code> is not very readable.',
-        '<span class="term">Separation of logic and wiring</span>: programs read stdin and write stdout; the shell decides where they connect (loose coupling, late binding, inversion of control). Pipes use a small in-memory buffer, never writing the whole stream to disk. Limits: multiple inputs/outputs are tricky, and you can’t pipe into a network connection.',
+        'A Unix <span class="term">file descriptor</span> is a handle a program uses for I/O. The same read and write calls work with files, pipes and TCP connections.',
+        'A byte stream alone does not specify a record format. These tools agree that a newline ends a record. Field boundaries are a separate convention: <code>awk</code> splits on whitespace by default, so field 7 depends on this log format.',
+        '<span class="term">Separation of logic and wiring</span> means the program reads stdin and writes stdout while the shell chooses the endpoints. A pipe buffers a small amount of data in memory. If the reader falls behind, the writer can block.',
+        'Multiple inputs are harder to wire this way. A pipe alone does not open a network connection: use a tool such as netcat or have the program open its own socket.',
       ],
-      callout: { kind: 'warn', text: 'Few programs compose like this today: databases with the same data model rarely make it easy to move data between them — data gets balkanized.' },
+      callout: { kind: 'warn', text: 'Few programs compose like this. Even databases with the same data model often make it hard to get data out of one and into the other. The data gets balkanized.' },
       scene: {
         nodes: {
           f: { kind: 'file', x: 0, y: 2, label: 'File' },
@@ -180,9 +186,10 @@ export default {
       tag: 'insight',
       title: 'Transparency and experimentation',
       body: [
-        '<span class="term">Immutable inputs</span>: run commands as often as you like with different options without damaging the input.',
-        'End the pipeline anywhere and pipe into <code>less</code> to inspect it. Write one stage’s output to a file and restart later stages without rerunning the whole pipeline.',
-        'Blunt next to a query optimizer, but superb for experimentation. The biggest limitation: Unix tools run on <b>one machine</b> — which is where Hadoop comes in.',
+        'Unix commands normally treat their input files as <span class="term">immutable</span>. You can rerun them with different options as often as you like, and the input stays intact.',
+        'You can end the pipeline at any stage, pipe into <code>less</code>, and check that the output has the shape you expect. You can also write one stage to a file and use that file as the input of the next stage. Later stages then restart without rerunning the whole pipeline.',
+        'Next to a relational query optimizer these tools are blunt. They are still excellent for experimentation.',
+        'Their biggest limit is that they run on a single machine. That is where Hadoop comes in.',
       ],
       scene: {
         nodes: {
@@ -199,14 +206,14 @@ export default {
       short: 'Recap',
       tag: 'recap',
       title: 'Recap: small tools, big pipelines',
-      body: ['A chain of simple, composable tools — with immutable input, a uniform interface and shell-controlled wiring — handles large log analysis on one machine. Next: the same ideas across thousands of machines.'],
+      body: ['A chain of simple tools, with immutable input, one byte-stream interface, and wiring done by the shell, analyzes a large log on one machine. The next lesson is the same pattern across thousands of machines. The pipe’s small buffer is not the same thing as writing each stage out to a file.'],
       compare: {
         head: ['', 'Unix pipeline (sort)', 'Custom program (hash)'],
         rows: [
           ['Aggregation', 'Sort, then count adjacent lines', 'Counter per URL in a hash table'],
           ['Memory need', 'Bounded: spills sorted chunks to disk', 'One entry per distinct URL'],
-          ['Breaks when', 'Disk read rate is the bottleneck', 'Distinct URLs exceed RAM'],
-          ['Composability', 'stdin/stdout, any order', 'Self-contained'],
+          ['Resource pressure', 'Temporary disk space and I/O', 'RAM for distinct keys'],
+          ['Composability', 'Stages must agree on record format', 'Self-contained'],
         ],
       },
       quiz: {

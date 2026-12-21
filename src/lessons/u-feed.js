@@ -11,14 +11,14 @@ export default {
   builds: [1, 2, 5, 6, 11],
   legend: ['write', 'read', 'event', 'repl'],
   metrics: [
-    { id: 'reads', label: 'Timeline reads', icon: 'Eye', unit: '/s' },
-    { id: 'p99', label: 'Read p99', icon: 'Gauge', unit: 'ms' },
-    { id: 'lag', label: 'Post → feed', icon: 'Timer' },
+    { id: 'reads', label: 'Feed reads / s', icon: 'Eye', unit: '/s' },
+    { id: 'p99', label: 'p99 target', icon: 'Gauge', unit: 'ms' },
+    { id: 'lag', label: 'Delivery target', icon: 'Timer' },
   ],
   goals: [
     { text: 'Choose load parameters and the read/write split (Ch 1)', step: 1 },
     { text: 'Model posts, follows and timelines (Ch 2)', step: 2 },
-    { text: 'Partition timelines by user, posts by author (Ch 6)', step: 3 },
+    { text: 'Partition timelines by user ID, posts by post ID (Ch 6)', step: 3 },
     { text: 'Fan-out as a stream pipeline with a celebrity path (Ch 1, 11)', step: 4 },
     { text: 'Replicate for reads and handle read-your-writes (Ch 5)', step: 6 },
   ],
@@ -28,10 +28,10 @@ export default {
       tag: 'case',
       title: 'Start from the load parameters',
       body: [
-        'Chapter 1’s numbers: ~4.6 k posts/s, ~300 k timeline reads/s, average 75 followers, a long tail up to 30 M. Reads dominate by ~65×, and the follower distribution drives write cost.',
-        'Target: timeline read p99 under 200 ms; a post appears in followers’ feeds within 5 s.',
+        'Twitter reported about 4,600 posts/s and 300,000 timeline reads/s in November 2012. That is roughly 65 reads per post. Each post reached about 75 followers on average, but a single author could reach over 30 million.',
+        'For <b>this design exercise</b>, aim for a read p99 below 200 ms. Use the book’s five-second delivery goal for new posts. The numbers above the diagram are targets, not measured results.',
       ],
-      metrics: { reads: '300 k', p99: 'target 200', lag: 'target 5 s' },
+      metrics: { reads: '300 k', p99: '< 200 ms', lag: '≤ 5 s' },
       scene: {
         nodes: {
           w: { kind: 'user', icon: 'Pencil', x: 0, y: 5, label: 'Posts', sub: '4.6 k/s' },
@@ -67,7 +67,7 @@ export default {
         'Timelines are read by owner, so partition them by <b>hash(user id)</b> (Chapter 6): one read touches one partition. Posts are looked up by id; partition by hash(post id).',
         'Avoid partitioning posts by time — all new writes would land on one hot partition, like the book’s sensor-timestamp example.',
       ],
-      metrics: { reads: '300 k', p99: '~20 ms', lag: '—' },
+      metrics: { reads: '300 k', p99: '< 200 ms', lag: '—' },
       scene: {
         nodes: {
           r: { kind: 'user', x: 0, y: 7, label: 'Bob opens app' },
@@ -85,11 +85,12 @@ export default {
       tag: 'solution',
       title: 'Fan-out as a stream pipeline',
       body: [
-        'Posting writes the post, then appends “posted p991 by alice” to a partitioned log. Fan-out workers consume it, look up alice’s followers, and append p991 to each follower’s timeline.',
-        'The log decouples the user’s request from the 75 (or 30 M) downstream writes: posting returns fast, and workers scale out by adding consumers to partitions (Chapter 11).',
+        'If a server saves a post and crashes before publishing its event, the feed can miss it. Instead, derive the event from the committed post using change data capture.',
+        'A fan-out worker reads “Alice posted p991”, looks up her followers and inserts the ID into their timelines. Make each (recipient, post) pair unique so replay cannot duplicate a post.',
+        'The author need not wait for all deliveries. Track the age of queued events: if consumers fall behind, posting may still feel fast while feeds miss the five-second target.',
       ],
       changes: ['+ Post event log', '+ Fan-out consumer group'],
-      metrics: { reads: '300 k', p99: '~20 ms', lag: '~1 s' },
+      metrics: { reads: '300 k', p99: '< 200 ms', lag: '≤ 5 s' },
       good: ['lag'],
       scene: {
         nodes: {
@@ -113,7 +114,7 @@ export default {
         'Fanning out one celebrity post means 30 M timeline writes, saturating workers and delaying everyone else’s posts.',
         'Hybrid (Chapter 1): accounts above a follower threshold skip fan-out. At read time the feed service merges the precomputed timeline with recent posts from the celebrities the reader follows.',
       ],
-      metrics: { reads: '300 k', p99: '~60 ms', lag: '~1 s' },
+      metrics: { reads: '300 k', p99: '< 200 ms', lag: '≤ 5 s' },
       scene: {
         nodes: {
           c: { kind: 'user', icon: 'Crown', tone: 'amber', x: 0, y: 12, label: 'Celebrity post' },
@@ -131,10 +132,11 @@ export default {
       tag: 'technique',
       title: 'Replicate timelines for read throughput',
       body: [
-        'Each timeline partition has a leader and followers (Chapter 5). Reads spread across followers; asynchronous replication keeps writes fast.',
-        'Replica lag is fine for other people’s posts — but Alice must see <b>her own</b> post immediately. Route a user’s reads of their own profile to the leader for a minute after they post (<span class="term">read-your-writes</span>), and pin each session to one replica (<span class="term">monotonic reads</span>) so the feed doesn’t jump backwards on refresh.',
+        'A follower can serve reads while it catches up with its leader. But what if Alice refreshes her profile immediately after posting?',
+        'For <span class="term">read-your-writes</span>, read her own posts from the posts leader or a replica that has reached her write position. Waiting one minute is not proof. Even a timeline leader can lack a post if fan-out has not run yet.',
+        'For <span class="term">monotonic reads</span>, avoid sending Bob to a replica behind his last read. Use the same healthy replica, or check its replacement’s position when switching.',
       ],
-      metrics: { reads: '300 k', p99: '~60 ms', lag: '~1 s' },
+      metrics: { reads: '300 k', p99: '< 200 ms', lag: '≤ 5 s' },
       scene: {
         nodes: {
           l: { kind: 'db', icon: 'Crown', x: 12, y: 6, label: 'Leader' },
@@ -155,7 +157,7 @@ export default {
         'Timelines are derived from posts + follows. If the ranking changes or a cache node is lost, rebuild them by replaying post events or recomputing in a batch job — the system of record is untouched.',
         'Inactive users’ timelines can be dropped and rebuilt on next login, saving fan-out work for people who never read.',
       ],
-      metrics: { reads: '300 k', p99: '~60 ms', lag: '~1 s' },
+      metrics: { reads: '300 k', p99: '< 200 ms', lag: '≤ 5 s' },
       scene: {
         nodes: {
           ps: { kind: 'db', x: 0, y: 1, label: 'Posts (record)' },
@@ -183,12 +185,12 @@ export default {
         ],
       },
       quiz: {
-        q: 'Alice posts, refreshes, and her post is missing. Which guarantee is broken, and the simplest fix?',
-        options: ['Linearizability — use 2PC', 'Read-your-writes — serve her own recent reads from the leader', 'Monotonic reads — add more followers'],
+        q: 'Alice posts successfully. Her profile reads from a lagging posts replica and misses the post. Which guarantee is missing, and how can the app provide it?',
+        options: ['Linearizability — use 2PC', 'Read-your-writes — read her own posts from the posts leader', 'Monotonic reads — add more followers'],
         answer: 1,
-        explain: 'Her read hit a lagging follower. Read-your-writes consistency can be had cheaply by routing a user’s reads of their own data to the leader for a short time after a write.',
+        explain: 'Read from the posts leader or verify that the replica has applied Alice’s write. A fixed delay is not enough if replication can lag longer.',
       },
-      metrics: { reads: '300 k', p99: '~60 ms', lag: '~1 s' },
+      metrics: { reads: '300 k', p99: '< 200 ms', lag: '≤ 5 s' },
       good: ['p99', 'lag'],
       scene: {
         nodes: { a: { kind: 'user', x: 0, y: 7, label: 'Post' }, log: { kind: 'log', x: 10, y: 7, label: 'Events' }, f: { kind: 'worker', x: 20, y: 7, label: 'Fan-out' }, tl: { kind: 'cache', x: 30, y: 7, label: 'Timelines' }, b: { kind: 'users', x: 40, y: 7, label: 'Readers' } },

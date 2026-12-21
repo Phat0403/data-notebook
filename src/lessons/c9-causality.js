@@ -6,7 +6,7 @@ export default {
   chapter: 9,
   order: 4,
   title: 'Ordering and Causality',
-  summary: 'Cause comes before effect. Causality gives a partial order — weaker than linearizability, but it still has to be preserved.',
+  summary: 'Causality is cause before effect, a partial order. Linearizability is stronger and is not the same guarantee.',
   minutes: 15,
   level: 'intermediate',
   pages: '329–334',
@@ -17,11 +17,11 @@ export default {
     { id: 'writers', label: 'Concurrent writers', icon: 'GitBranch' },
   ],
   goals: [
-    { text: 'Ordering keeps reappearing: replication logs, serializability, clocks', step: 1 },
-    { text: 'Causality everywhere: question/answer, row creation before update, write skew', step: 2 },
-    { text: 'The causal order is a partial order, not a total order, like sets vs numbers', step: 3 },
-    { text: 'Linearizability implies causality and is strictly stronger', step: 5 },
-    { text: 'Causal consistency: the strongest model that survives network delay', step: 6 },
+    { text: 'The leader log, serializability, and clocks are all ways of ordering events.', step: 1 },
+    { text: 'Cause before effect: the question before the answer, the insert before the update.', step: 2 },
+    { text: 'Numbers are a total order. Causality is a partial order, like sets.', step: 3 },
+    { text: 'Linearizability implies causality. Causal consistency does not imply linearizability.', step: 5 },
+    { text: 'Causal consistency is the strongest model that stays available and does not slow down for network delay.', step: 6 },
   ],
   steps: [
     {
@@ -29,8 +29,8 @@ export default {
       tag: 'setup',
       title: 'Ordering keeps coming back',
       body: [
-        'Three earlier ideas all turn out to be about ordering: the <b>leader\'s replication log</b> fixes the order followers apply writes; <b>serializability</b> means transactions behave as if run in some sequential order; <span class="term">clock timestamps</span> try to say which of two writes happened later.',
-        'These connect deeply to linearizability and consensus — this section digs into <i>why</i>, starting with causality.',
+        'Three earlier ideas are about order. The <b>leader\'s log</b> is the order followers apply writes. <b>Serializability</b> is some serial order of transactions. <span class="term">Timestamps</span> try to say which write happened later.',
+        'That order is tied to linearizability and consensus. Start with causality.',
       ],
       metrics: { order: '?' },
       scene: {
@@ -48,8 +48,11 @@ export default {
       tag: 'case',
       title: 'Causality: cause before effect',
       body: [
-        '<span class="term">Causality</span> appears throughout the book: a <span class="term">consistent prefix read</span> should never show an answer before its question; a replica should never see a row <i>updated</i> before it was <i>created</i>; two writes are either ordered (one <b>happened before</b> the other) or <span class="term">concurrent</span> (neither knew about the other).',
-        'A consistent snapshot (Chapter 7) means consistent with causality: if it shows an answer, it must show the question too. Write skew happens exactly when a transaction acts on an observation that a concurrent transaction is also changing — a causal dependency gone wrong. Alice and Bob\'s football score was a causality violation too: Alice\'s exclamation causally depended on the score being announced.',
+        '<span class="term">Causality</span> means cause before effect. A consistent prefix read must not show an answer before the question. A replica must not update a row that does not exist yet.',
+        'Two writes are ordered if one <b>happened before</b> the other. Otherwise they are <span class="term">concurrent</span>: neither knew about the other.',
+        'A consistent snapshot obeys causality. If it shows an answer, it shows the question.',
+        'Write skew is a transaction acting on a fact another transaction is changing. Alice\'s shout depended on the score, so Bob\'s later read should have seen it.',
+        'A common way to break this by accident: shard a log for throughput, so "post created" and "comment created" land in different partitions. A consumer that reads partition 2 ahead of partition 1 can emit a comment before its post exists, even though nothing else is wrong. Partitioning for scale can silently discard causal order unless related events share a partition key.',
       ],
       metrics: { order: 'Causal' },
       scene: {
@@ -71,8 +74,8 @@ export default {
       tag: 'insight',
       title: 'The causal order is not a total order',
       body: [
-        'A <span class="term">total order</span> lets you compare any two elements: given 5 and 13, you can always say which is bigger. Natural numbers are totally ordered.',
-        'Sets are not: is <code>{a,b}</code> greater than <code>{b,c}</code>? Neither contains the other, so they are <b>incomparable</b> — sets are only <span class="term">partially ordered</span>. Causality works the same way: two operations are either ordered (one happened before the other) or concurrent (incomparable).',
+        'A <span class="term">total order</span> compares any two items. 13 is greater than 5. The natural numbers are totally ordered.',
+        'Sets are not. <code>{a,b}</code> does not contain <code>{b,c}</code>, and the reverse is also false, so they are <b>incomparable</b>. Sets are only <span class="term">partially ordered</span>. Causality is the same: ordered if one happened before the other, otherwise concurrent.',
       ],
       metrics: { order: 'Partial', writers: 2 },
       scene: {
@@ -88,13 +91,15 @@ export default {
       tag: 'technique',
       title: 'Linearizable = single timeline, causal = branches and merges',
       body: [
-        'In a <b>linearizable</b> system there must be a single timeline: every operation is comparable to every other, acting atomically on a single copy, with no concurrency at all. Two operations can\'t both be "in progress" in an incomparable way.',
-        'A <b>causally consistent</b> system allows the version history to branch (concurrent operations happening on different nodes) and merge (once they are reconciled) — just like a <span class="term">git</span> commit graph, where concurrent work on a feature branch merges back in.',
+        '<span class="term">Linearizability</span> is a total order. It is not <span class="term">causal consistency</span>. For any two operations, one happened first.',
+        'Several requests may be in flight. The register still applies each one at one point on one timeline. None are left incomparable.',
+        '<span class="term">Causal consistency</span> is a partial order. Operations are ordered only when one happened before the other. Concurrent operations are incomparable.',
+        'The history can branch and merge, like a git commit graph.',
       ],
       metrics: { order: 'Branching', writers: 2 },
       compare: {
         head: ['Model', 'Shape', 'Concurrency?'],
-        rows: [['Linearizability', 'One straight timeline', 'None — total order'], ['Causality', 'Branching / merging graph', 'Concurrent ops are incomparable']],
+        rows: [          ['Linearizability', 'One straight timeline', 'Total order; no incomparable ops'], ['Causal consistency', 'Branching / merging graph', 'Concurrent ops are incomparable']],
       },
       scene: {
         nodes: {
@@ -111,8 +116,8 @@ export default {
       tag: 'insight',
       title: 'Linearizability implies causality',
       body: [
-        'Here is the key relationship: <b>any system that is linearizable automatically preserves causality</b>. If a system has several communication channels (like the message queue and file storage from the previous lesson), linearizability keeps them causally consistent for free, with no extra bookkeeping.',
-        'This is what makes linearizable systems simple to reason about. But we already saw the cost: linearizability can hurt performance and availability, especially with large network delays.',
+        'Linearizability is stronger than causal consistency. Any linearizable system preserves causality. Across a queue and file storage, it keeps cause before effect with no extra timestamps.',
+        'That is why linearizable systems are easy to reason about. The cost is performance and availability, especially when network delay is large.',
       ],
       metrics: { order: 'Linearizable ⊃ Causal', writers: 1 },
       scene: {
@@ -121,12 +126,13 @@ export default {
       },
     },
     {
-      short: 'Middle ground',
+      short: 'Not the same',
       tag: 'solution',
-      title: 'Causal consistency: the best of both',
+      title: 'Causal consistency is not linearizability',
       body: [
-        'Linearizability is not the only way to preserve causality. A system can be <span class="term">causally consistent</span> without the full performance hit of linearizability — the CAP theorem simply <b>does not apply</b> to it. In fact, causal consistency is the <b>strongest model that doesn\'t slow down due to network delays</b>, and stays available during a network failure.',
-        'Many systems that seem to require linearizability actually only need causal consistency, which can be implemented more efficiently — an active (if still early) research direction.',
+        'Linearizability is not the only way to keep cause before effect. A system can be causally consistent and skip linearizability\'s cost.',
+        'CAP does not apply here. CAP is only about linearizability.',
+        'Causal consistency is the strongest model that does not slow down for network delay and that stays available during a network failure. Many systems that seem to need linearizability only need this. Making it fast in production is still early research.',
       ],
       metrics: { order: 'Causal' },
       scene: {
@@ -144,8 +150,9 @@ export default {
       tag: 'technique',
       title: 'Tracking causal relationships',
       body: [
-        'To preserve causality, a node must know every operation that <b>causally preceded</b> an operation before applying it; concurrent operations can apply in any order, but preceding ones must come first. This needs a description of what a node "knew" when it wrote — version vectors from Chapter 5\'s "detecting concurrent writes" can be generalized across the entire database, not just one key.',
-        'In practice, the version read by the application is passed back to the database on the next write, the same way Figure 5-13\'s version number flowed back — so the database can tell whether the new write depends on what was read.',
+        'A replica applies every earlier operation before this one. If a predecessor is missing, this operation waits. Concurrent operations may run in either order.',
+        'The database must know what the writer had already seen. Version vectors do that for one key. Causal consistency needs the same idea for the whole database.',
+        'The app sends back the version it read, as in Figure 5-13. The database then knows whether the new write depends on that read.',
       ],
       metrics: { order: 'Version vectors', writers: 3 },
       scene: {
@@ -164,7 +171,8 @@ export default {
       tag: 'recap',
       title: 'Recap: ordering and causality',
       body: [
-        'Causality — cause before effect — gives a partial order: some operations are ordered, concurrent ones are incomparable. Linearizability gives a total order and implies causality, but costs more. Causal consistency preserves causality without that cost.',
+        'Causality is cause before effect. It is a partial order: some operations are ordered, and concurrent ones are incomparable.',
+        'Linearizability is one total timeline. It implies causality, and it is a different guarantee. Causal consistency keeps the partial order without that delay and availability cost.',
       ],
       metrics: { order: 'Partial (causal)', writers: 2 },
       compare: {
@@ -175,12 +183,12 @@ export default {
         q: 'Why does causal consistency avoid the CAP trade-off that linearizability faces?',
         options: [
           'Because it ignores concurrent writes entirely',
-          'Because it only orders operations that are causally related, leaving concurrent operations free to apply in any order on each replica — so no replica ever has to block waiting for another',
+          'Because CAP is only about linearizability. Causal consistency is a weaker, partial order: it stays available during a network failure, and it is the strongest model that does not slow down because of network delay',
           'Because causal consistency always uses a single leader',
           'Because it is only used on a single machine',
         ],
         answer: 1,
-        explain: 'Causal consistency is a partial order: concurrent, unrelated operations don\'t need to be sequenced globally, so replicas can stay available and fast, unlike linearizability\'s single total order.',
+        explain: 'A replica still waits if a causally earlier operation has not arrived yet. It does not have to place every operation on one global timeline. CAP\'s choice, linearizability or availability during a partition, does not apply. The book calls causal consistency the strongest model that does not slow down due to network delays and that remains available when the network fails.',
       },
       scene: {
         nodes: {

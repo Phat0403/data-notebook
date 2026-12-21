@@ -11,8 +11,7 @@ import { createStage, LEGEND, esc } from './stage/stage.js';
 import { icon } from './stage/icons.js';
 import { store } from './store.js';
 import { search } from './search.js';
-import { practiceIndex, practiceSet } from './practice.js';
-import { setByKey } from './exercises/index.js';
+import { practiceIndex, practiceSet, practiceLink } from './practice.js';
 
 const app = document.getElementById('app');
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -67,7 +66,7 @@ function home(scrollTo) {
   let out = `<div class="home"><section class="hero">
     <p class="eyebrow">${icon('BookOpen')} Designing Data-Intensive Applications · Martin Kleppmann</p>
     <h1>Learn how data systems really work — <em>one step at a time.</em></h1>
-    <p class="lead">Every idea from the book is an animated diagram you step through. Start with the foundations every system shares, move on to data spread across many machines, then to systems built from other systems — and finish by putting it all together in real designs.</p>
+    <p class="lead">Follow a request through a system. Predict what happens when a machine fails or traffic spikes, then check your reasoning in Practice. Chapters 1–11 follow the July 2016 early release. The six use cases apply those ideas to new design problems.</p>
     <div class="hero-cta">${lastL ? `<a class="btn btn-primary" href="#/${lastL.id}/${last.step}">${icon('Play')} Continue: ${esc(lastL.title)}</a>` : first ? `<a class="btn btn-primary" href="#/${first.id}/1">${icon('Play')} Start with Chapter 1</a>` : ''}
     <span class="hero-meta">${ordered.length} lessons · ${ordered.reduce((s, l) => s + l.steps.length, 0)} steps · ${chapters.filter((c) => c.n !== 'U').length} chapters</span></div>
     <ul class="how"><li>${icon('ArrowRight')}<span><b>Step through</b> with <kbd>←</kbd> <kbd>→</kbd> — the diagram changes with each idea.</span></li><li>${icon('Activity')}<span><b>Watch it run</b>: requests, writes and replication flow live. <kbd>Space</kbd> pauses, <kbd>R</kbd> replays.</span></li><li>${icon('ListChecks')}<span><b>Check yourself</b>: every lesson ends with a recap and a question.</span></li></ul>
@@ -128,12 +127,6 @@ function lessonShell(l) {
       <section class="goals"><h3>You’ll learn</h3><ul>${(l.goals || []).map((g) => `<li data-goal="${g.step}"><a href="#/${l.id}/${g.step}">${icon('Check', 'ic tick')}<span>${esc(g.text)}</span></a></li>`).join('')}</ul>${practiceLink(l)}</section>
     </aside>
   </div>`;
-}
-
-function practiceLink(l) {
-  const set = setByKey.get(String(l.chapter.n));
-  const n = set?.exercises.length;
-  return n ? `<a class="goals-practice" href="#/practice/${l.chapter.n}">${icon('Dumbbell')}<span>Practice ${l.chapter.n === 'U' ? 'use cases' : `chapter ${l.chapter.n}`} · ${n} exercises</span>${icon('ArrowRight')}</a>` : '';
 }
 
 function fmt(v, m) {

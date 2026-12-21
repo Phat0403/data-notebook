@@ -1,4 +1,4 @@
-// Chapter 5 · Implementation of replication logs (pp. 152–154)
+// Chapter 5 · Implementation of replication logs (pp. 152–155)
 export default {
   id: 'c5-replog',
   chapter: 5,
@@ -7,11 +7,12 @@ export default {
   summary: 'Four ways to describe "what changed" to a follower — each with a different coupling to the storage engine and a different upgrade story.',
   minutes: 12,
   level: 'intermediate',
-  pages: '152–154',
+  pages: '152–155',
   covers: ['Implementation of replication logs'],
   legend: ['repl', 'write'],
   metrics: [
     { id: 'deterministic', label: 'Deterministic on replay?', icon: 'Check' },
+    { id: 'records', label: 'Log records in example', icon: 'Hash' },
     { id: 'coupling', label: 'Coupled to storage engine?', icon: 'Lock' },
     { id: 'zerodown', label: 'Zero-downtime upgrade?', icon: 'RefreshCw' },
   ],
@@ -27,10 +28,11 @@ export default {
       tag: 'technique',
       title: 'Statement-based: forward the SQL itself',
       body: [
-        'Simplest approach: the leader logs every write statement (insert/update/delete) and sends that statement log to followers, which parse and execute it as if a client had sent it.',
-        'It breaks down in several ways: <code>NOW()</code> or <code>RAND()</code> can produce a different value on each replica; statements with auto-increment columns or a <code>WHERE</code> clause that depends on existing data must run in <b>exactly the same order</b> everywhere; and triggers or stored procedures can have non-deterministic side effects.',
+        'The leader runs <code>UPDATE jobs SET t = NOW()</code> at 09:00. A follower replays it at 09:02. If each evaluates its own clock, which timestamp will a report show?',
+        '<span class="term">Statement-based replication</span> sends the SQL to execute again. One short statement can update a million rows. The catch: identical instructions need not produce identical results.',
+        'Even without a clock, changing the order of two inserts can swap their generated IDs. A trigger might also produce different side effects. Safe replay needs the same inputs and an order that preserves dependencies.',
       ],
-      metrics: { deterministic: 'no', coupling: null, zerodown: null },
+      metrics: { deterministic: 'depends on SQL', coupling: null, zerodown: null },
       scene: {
         nodes: {
           leader: { kind: 'db', x: 0, y: 6, label: 'Leader', icon: 'Crown' },
@@ -40,7 +42,7 @@ export default {
         groups: { stmt: { x: 7, y: 5, label: 'Statement log', cells: [{ t: "UPDATE ... SET t = NOW()", tone: 'red' }] } },
         links: { a: { from: 'stmt.0', to: 'f1' }, b: { from: 'stmt.0', to: 'f2' } },
         flows: [{ link: 'a', kind: 'repl', rate: 0.8 }, { link: 'b', kind: 'repl', rate: 0.8 }],
-        notes: [{ x: 0, y: 16, w: 24, text: 'f1 and f2 each call NOW() themselves → different timestamps stored.', tone: 'red' }],
+        notes: [{ x: 0, y: 16, w: 24, text: 'Each follower calls NOW() itself, so the stored timestamps differ.', tone: 'red' }],
       },
     },
     {
@@ -48,16 +50,16 @@ export default {
       tag: 'tradeoff',
       title: 'Workarounds exist, but the edge cases pile up',
       body: [
-        'The leader can replace a non-deterministic call with the fixed value it computed, so every follower gets the same result. But because there are so many edge cases, other replication methods are now generally preferred.',
-        'Statement-based replication was MySQL’s default before 5.1; MySQL now switches to row-based replication whenever a statement is non-deterministic. VoltDB still uses statement-based replication, but requires transactions to be deterministic to make it safe.',
+        'Log the timestamp the leader chose, 09:00, instead of telling the follower to consult its own clock. Now the replay time no longer changes the result.',
+        'That fixes this function, not every possible side effect. Another option is to send the changed rows for unsafe statements, as in MySQL’s mixed logging mode. The price is a potentially much larger log.',
       ],
-      metrics: { deterministic: 'patched, but fragile (MySQL <5.1)', coupling: null, zerodown: null },
+      metrics: { deterministic: 'fixed timestamp', coupling: null, zerodown: null },
       scene: {
         nodes: {
           leader: { kind: 'db', x: 2, y: 6, label: 'Leader', icon: 'Crown' },
           f: { kind: 'db', x: 24, y: 6, label: 'Follower' },
         },
-        groups: { stmt: { x: 8, y: 5, label: 'Statement log (fixed)', cells: [{ t: 'UPDATE ... SET t = 2016-01-02T10:00Z', tone: 'green' }] } },
+        groups: { stmt: { x: 8, y: 5, label: 'Statement log (fixed)', cells: [{ t: 'UPDATE ... SET t = (leader’s value)', tone: 'green' }] } },
         links: { a: { from: 'stmt.0', to: 'f' } },
         flows: [{ link: 'a', kind: 'repl', rate: 1 }],
       },
@@ -67,17 +69,18 @@ export default {
       tag: 'technique',
       title: 'WAL shipping: ship the storage engine’s own append-only log',
       body: [
-        'Storage engines append every write to a log: in a log-structured (LSM) engine the log <i>is</i> the storage; in a B-tree engine, a write-ahead log (WAL) protects against crashes. The leader can ship that exact log to followers, which replay it to build identical on-disk structures. PostgreSQL and Oracle use this.',
-        'The disadvantage: a WAL describes <b>which bytes changed in which disk block</b> — a very low-level format tightly coupled to the storage engine. If the storage format changes between versions, leader and followers usually <b>cannot run different software versions</b>, so upgrades need downtime.',
+        'A storage engine can log how to redo a page change before overwriting the page. This <span class="term">write-ahead log</span> (WAL) lets it recover after a crash. Why not send the recovery records to a follower too?',
+        'Physical replication replays those records against matching data structures. The follower need not rerun the SQL or evaluate the clock. PostgreSQL and Oracle support this approach.',
+        'The follower must understand the leader’s log and page formats. If a new release changes them incompatibly, you cannot upgrade a follower first and then switch traffic to it using this stream.',
       ],
-      metrics: { deterministic: 'yes (exact bytes)', coupling: 'tight (byte-level)', zerodown: 'no' },
+      metrics: { deterministic: 'yes (redo records)', coupling: 'tight (physical)', zerodown: 'if formats match' },
       bad: ['coupling', 'zerodown'],
       scene: {
         nodes: {
           leader: { kind: 'db', x: 0, y: 6, label: 'Leader v10', icon: 'Crown' },
-          f: { kind: 'db', x: 26, y: 6, label: 'Follower v10', tags: [{ text: 'must match version', tone: 'red' }] },
+          f: { kind: 'db', x: 26, y: 6, label: 'Follower v10', tags: [{ text: 'needs compatible format', tone: 'red' }] },
         },
-        groups: { wal: { x: 8, y: 5, label: 'WAL', cells: ['block 402: +12B', 'block 403: +4B'] } },
+        groups: { wal: { x: 8, y: 5, label: 'WAL', cells: ['bytes in one disk block', 'bytes in the next block'] } },
         links: { a: { from: 'wal.1', to: 'f' } },
         flows: [{ link: 'a', kind: 'repl', rate: 1 }],
       },
@@ -87,20 +90,21 @@ export default {
       tag: 'solution',
       title: 'Logical (row-based) log: decouple replication from storage',
       body: [
-        'A <span class="term">logical log</span> uses a different format for replication than for the storage engine — a sequence of records at the granularity of a <b>row</b>: new column values for an insert, enough to identify the row for a delete, and the changed columns for an update. A multi-row transaction emits several such records plus a commit marker. MySQL’s row-based binlog works this way.',
-        'Because it is decoupled from storage internals, it stays backwards-compatible — leader and followers can run <b>different database versions or even different storage engines</b>, enabling zero-downtime upgrades (upgrade followers first, then fail over).',
-        'A logical log is also easier for external systems to parse — this is the basis of <span class="term">change data capture</span>, used to feed data warehouses or build custom indexes (Chapter 11).',
+        'A <span class="term">logical log</span> uses a different format from the storage engine. For a relational database it is a sequence of <b>row</b> records. An insert logs the new values of all columns.',
+        'A delete identifies the row, often by primary key. An update also gives the new column values. Here one transaction inserts two users. One record per row plus one commit marker makes <b>3 log records</b>. A warehouse should publish both rows together after the marker.',
+        'A newer follower may understand the same row changes even with a different disk layout. Check schema and protocol compatibility, upgrade followers first, then switch to a caught-up follower after stopping writes on the old leader.',
+        'External programs can parse a logical log more easily than a WAL. Sending the database’s changes to a data warehouse, or building custom indexes and caches, is <span class="term">change data capture</span>. Chapter 11 returns to it.',
       ],
-      metrics: { deterministic: 'yes (row values)', coupling: 'loose (row-level)', zerodown: 'yes' },
+      metrics: { deterministic: 'yes (row values)', records: 3, coupling: 'loose (row-level)', zerodown: 'possible' },
       good: ['zerodown'],
       scene: {
         nodes: {
-          leader: { kind: 'db', x: 0, y: 6, label: 'Leader v11', icon: 'Crown' },
-          f: { kind: 'db', x: 26, y: 1, label: 'Follower v10' },
+          leader: { kind: 'db', x: 0, y: 6, label: 'Leader v10', icon: 'Crown' },
+          f: { kind: 'db', x: 26, y: 1, label: 'Follower v11' },
           ext: { kind: 'index', x: 26, y: 12, label: 'Data warehouse', sub: 'change data capture' },
         },
-        groups: { log: { x: 7, y: 5, label: 'Logical log (row-level)', cells: [{ t: 'INSERT users: id=9, name="Ana"', tone: 'green' }] } },
-        links: { a: { from: 'log.0', to: 'f' }, b: { from: 'log.0', to: 'ext' } },
+        groups: { log: { x: 8, y: 3, label: 'One transaction', dir: 'col', cw: 10, cells: ['INSERT 9: Ana', 'INSERT 10: Lin', { t: 'COMMIT', tone: 'green' }] } },
+        links: { a: { from: 'log.2', to: 'f' }, b: { from: 'log.2', to: 'ext' } },
         flows: [{ link: 'a', kind: 'repl', rate: 1 }, { link: 'b', kind: 'event', rate: 0.8 }],
       },
     },
@@ -109,11 +113,12 @@ export default {
       tag: 'case',
       title: 'Trigger-based replication: push it up to the application layer',
       body: [
-        'Sometimes you need more flexibility than the database engine gives you: replicating only a subset of data, replicating between different kinds of database, or needing custom conflict-resolution logic.',
-        'A <span class="term">trigger</span> lets you register application code that runs automatically on a write. The trigger logs the change to a separate table, which an external process reads and applies — Databus for Oracle and Bucardo for Postgres work this way. Oracle GoldenGate reads the database log directly instead.',
-        'Trigger-based replication has more overhead than built-in replication, and is more bug-prone — but it is sometimes the only way to get the flexibility you need.',
+        'The methods above are inside the database. Sometimes you need more than they offer: replicate only a subset of the data, replicate from one kind of database to another, or run custom conflict-resolution logic.',
+        'Some tools, such as Oracle GoldenGate, do that by reading the database log. Another approach uses a <span class="term">trigger</span>: application code the database runs automatically on a write. The trigger logs the change into a separate table.',
+        'An external process reads that table, applies any application logic, and copies the change to another system. Databus for Oracle and Bucardo for Postgres work this way.',
+        'Trigger-based replication has greater overhead than the built-in methods, and it is more prone to bugs and limitations. It is still useful when you need that flexibility.',
       ],
-      metrics: { deterministic: 'depends on trigger code', coupling: 'application-level', zerodown: 'depends' },
+      metrics: { deterministic: 'depends on the trigger', coupling: 'application-level', zerodown: 'depends' },
       scene: {
         nodes: {
           leader: { kind: 'db', x: 0, y: 6, label: 'Leader' },
@@ -130,24 +135,25 @@ export default {
       tag: 'recap',
       title: 'Recap: four ways to describe "what changed"',
       body: [
-        'Each implementation trades coupling to the storage engine against flexibility and upgradeability. Logical logs are the most common modern choice precisely because they decouple those concerns.',
+        'A statement tells a replica what to execute. A physical log tells the engine what to redo. A logical log tells a consumer which rows changed. A trigger lets application code choose what to record.',
+        'For a rolling upgrade, check whether the new follower can replay the old leader’s stream. A logical log makes that easier, not automatic.',
       ],
       compare: {
         head: ['Method', 'What is logged', 'Tightly coupled to engine?', 'Example'],
         rows: [
-          ['Statement-based', 'The SQL statement', 'No, but non-deterministic', 'Old MySQL, VoltDB'],
+          ['Statement-based', 'The SQL statement', 'No, but often non-deterministic', 'MySQL before 5.1, VoltDB'],
           ['WAL shipping', 'Bytes changed per disk block', 'Yes', 'PostgreSQL, Oracle'],
-          ['Logical (row-based)', 'Row-level before/after values', 'No', 'MySQL row-based binlog'],
+          ['Logical (row-based)', 'Row identity and new column values', 'No', 'MySQL row-based binlog'],
           ['Trigger-based', 'Application-defined change table', 'No (app layer)', 'Bucardo, Databus'],
         ],
       },
       quiz: {
-        q: 'Why does WAL shipping usually prevent zero-downtime database upgrades?',
-        options: ['The WAL describes low-level byte changes to disk blocks, tightly coupled to one storage-engine version, so leader and follower can’t mix versions', 'WAL shipping is always synchronous', 'WAL files are too large to copy over a network'],
+        q: 'Why might WAL shipping block a rolling upgrade to a new major version?',
+        options: ['The new engine may not understand the old physical log or page layout', 'WAL shipping is always synchronous', 'WAL files are too large to copy over a network'],
         answer: 0,
         explain: 'Because the WAL format is the storage engine’s internal representation, a leader and follower running different versions (with a changed format) usually can’t interoperate — unlike a decoupled logical log.',
       },
-      metrics: { coupling: 'varies by method', zerodown: 'best with logical logs' },
+      metrics: { coupling: 'varies by method', zerodown: 'possible with a logical log' },
       scene: {
         nodes: {
           leader: { kind: 'db', x: 2, y: 6, label: 'Leader' },

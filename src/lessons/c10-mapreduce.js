@@ -27,9 +27,11 @@ export default {
       tag: 'setup',
       title: 'HDFS: one big filesystem out of many disks',
       body: [
-        '<span class="term">HDFS</span> (Hadoop Distributed FileSystem) is an open-source re-implementation of Google’s GFS. It is <span class="term">shared-nothing</span>: every machine contributes its local disks, and a daemon on each node exposes them over the network. A central <b>NameNode</b> tracks which blocks live on which machines.',
-        'Blocks are replicated across machines (or protected with erasure coding, like Reed-Solomon, at lower storage overhead) to survive machine and disk failures — unlike RAID, this goes over a plain datacenter network, not special hardware.',
-        'HDFS deployments reach tens of thousands of machines and hundreds of petabytes, because commodity hardware plus open-source software is far cheaper than a dedicated SAN/NAS appliance.',
+        'A disk holding yesterday’s log fails halfway through a job. Can a different machine still read the input?',
+        '<span class="term">HDFS</span> (Hadoop Distributed FileSystem) pools local disks in a <span class="term">shared-nothing</span> cluster. A client asks the NameNode where a block lives, then reads the bytes from a DataNode. The NameNode does not relay the log.',
+        'To survive machine and disk failures, each block is stored on more than one machine. That can be several full copies, or an erasure-coding scheme such as Reed-Solomon codes, which recovers lost data with less storage than full copies.',
+        'The idea is similar to RAID. The difference is that reads and replication travel over an ordinary datacenter network, with no special hardware.',
+        'Replication costs storage and network bandwidth. With three full replicas, a 128 MB block occupies 384 MB across the cluster before metadata. The mapper still needs to read only one copy.',
       ],
       scene: {
         nodes: {
@@ -39,7 +41,7 @@ export default {
           d3: { kind: 'disk', x: 28, y: 9, label: 'DataNode C' },
         },
         groups: {
-          b: { x: 5, y: 16, label: 'block replicas (×3)', cells: [{ t: 'blk1', tone: 'blue' }, { t: 'blk1', tone: 'blue' }, { t: 'blk1', tone: 'blue' }] },
+          b: { x: 5, y: 16, label: 'several copies of one block', cells: [{ t: 'blk', tone: 'blue' }, { t: 'blk', tone: 'blue' }, { t: 'blk', tone: 'blue' }] },
         },
         links: { a: { from: 'nn', to: 'd1', dash: true }, b2: { from: 'nn', to: 'd2', dash: true }, c: { from: 'nn', to: 'd3', dash: true }, r1: { from: 'd1', to: 'b.0' }, r2: { from: 'd2', to: 'b.1' }, r3: { from: 'd3', to: 'b.2' } },
         flows: [{ link: 'r1', kind: 'repl', rate: 1 }, { link: 'r2', kind: 'repl', rate: 1 }, { link: 'r3', kind: 'repl', rate: 1 }],
@@ -50,16 +52,19 @@ export default {
       tag: 'setup',
       title: 'MapReduce = the log pipeline, generalized',
       body: [
-        'MapReduce is a programming framework for processing files on a distributed filesystem. It mirrors the four steps of the log-analysis pipeline: (1) read input files and split into records; (2) extract a key and value per record — <code>awk \'{print $7}\'</code> was exactly this; (3) sort all key-value pairs by key — the first <code>sort</code>; (4) iterate over the sorted list, combining adjacent same-key values — <code>uniq -c</code>.',
-        'You write two callbacks: <b>map</b>, called once per input record to emit zero or more key-value pairs; <b>reduce</b>, called once per key with an iterator over all values for that key. The sort step is implicit — the framework always sorts mapper output before handing it to reducers.',
+        'MapReduce is a framework for processing files on a distributed filesystem. It follows the four steps of the log analysis. Read the input and split it into records — in the log, one record is one line.',
+        'Extract a key and a value: <code>awk \'{print $7}\'</code> emits the URL as the key and leaves the value empty. Sort every pair by key, which the first <code>sort</code> did. Then walk that sorted list and combine adjacent values for the same key, which <code>uniq -c</code> did.',
+        'You write two callbacks. <b>map</b> runs once per input record and may emit zero or more key-value pairs. <b>reduce</b> is called with a key and an iterator over every value for that key.',
+        'In the log example, <code>uniq -c</code> is the reducer.',
+        'The sort is implicit. You do not write it, because mapper output is always sorted before the reducer sees it. The book calls that sort arguably the most important part of MapReduce.',
       ],
       metrics: { mappers: 1, reducers: 1 },
       scene: {
         nodes: {
           in: { kind: 'file', x: 0, y: 7, label: 'Input records', sub: '\\n-separated' },
-          map: { kind: 'worker', x: 11, y: 2, label: 'map()', sub: 'extract key/value' },
+          map: { kind: 'worker', x: 11, y: 2, label: 'map()', sub: 'URL key, empty value' },
           sort: { kind: 'worker', icon: 'ListTree', x: 22, y: 7, label: 'sort by key', sub: 'implicit' },
-          red: { kind: 'worker', x: 33, y: 2, label: 'reduce()', sub: 'per-key iterator' },
+          red: { kind: 'worker', x: 33, y: 2, label: 'reduce()', sub: 'uniq -c' },
           out: { kind: 'file', x: 44, y: 7, label: 'Output records' },
         },
         links: { a: { from: 'in', to: 'map' }, b: { from: 'map', to: 'sort' }, c: { from: 'sort', to: 'red' }, d: { from: 'red', to: 'out' } },
@@ -71,8 +76,8 @@ export default {
       tag: 'technique',
       title: 'Three mappers, three reducers',
       body: [
-        'Parallelism is based on <span class="term">partitioning</span>: the input is a directory in HDFS, and each file block is a separate partition processed by its own mapper task (m1, m2, m3). Typical input files are hundreds of megabytes.',
-        'The number of reduce tasks is configured by the job author — it need not equal the number of mappers. Each mapper hashes each key to decide which reduce partition it belongs to.',
+        'In Figure 10-1, all three mappers see <code>/favicon.ico</code>. If its key hashes to reducer 2, that reducer must receive all three contributions, not just the output of mapper 2.',
+        'Each input split gets a map task. Here the three splits correspond to three HDFS blocks. The job author separately chooses the number of reducers. Hashing routes equal keys together; it does not establish a global order across reducers.',
       ],
       metrics: { mappers: 3, reducers: 3 },
       scene: {
@@ -95,9 +100,12 @@ export default {
       tag: 'technique',
       title: 'The shuffle: partition, sort, copy',
       body: [
-        'Sorting a dataset too large for one machine happens in stages. Each mapper partitions its output by reducer (hash of key), sorts each partition on local disk — like SSTables — then the scheduler tells reducers to start fetching. Reducers connect to every mapper and download their partition.',
-        'This process — partitioning, sorting, and copying mapper output to reducers — is called the <span class="term">shuffle</span> (no randomness involved, despite the name). The reducer then merges the sorted files from each mapper, preserving order, so same-key records from different mappers end up adjacent.',
-        'A <span class="term">secondary sort</span> can arrange the reducer to see a specific record first (e.g. a user’s date-of-birth row) before the rest, so the reducer can remember it and apply it to subsequent records — used heavily in joins (next lesson).',
+        'Each mapper partitions its output by destination reducer and sorts each partition by key on local disk. Think of each partition as a sorted file, even if the implementation stores several in one file.',
+        'As each mapper finishes, reducers can fetch their partitions without waiting for the last mapper. Partitioning, sorting and transferring these records make up the <span class="term">shuffle</span>.',
+        'Unlike replicated HDFS input, these local files can disappear with a worker. If reducer 2 still needs a lost partition, the scheduler can rerun its map task against another copy of the input.',
+        'The reducer merges those files and keeps the sort order, so records for the same key from different mappers end up adjacent. It then calls your function with the key and an iterator. The group for one key can be larger than memory, and the iterator scans it incrementally.',
+        'Output records go to a file on HDFS, usually one copy on the reducer’s disk and replicas on other machines.',
+        'A <span class="term">secondary sort</span> can put one kind of record first, such as a user’s date-of-birth row, so the reducer can remember it and apply it to the records that follow. Joins use this heavily.',
       ],
       scene: {
         nodes: {
@@ -115,8 +123,8 @@ export default {
       tag: 'insight',
       title: 'Put the computation near the data',
       body: [
-        'The scheduler tries to run each mapper on a machine that already stores a replica of its input block — if that machine has spare RAM and CPU. This avoids copying the input over the network, saving bandwidth and increasing locality.',
-        'Application code (e.g. jar files) is usually copied to the machine first, since it rarely lives there already. The map task then streams through its input, calling the mapper once per record.',
+        'Would you rather send a 2 MB program to a worker or fetch a 128 MB log block from another machine? With spare CPU and RAM on a machine holding the block, the scheduler can move the code and read the data locally.',
+        'Locality saves an input transfer, not the shuffle. If the mapper emits nearly every byte to remote reducers, the network can still dominate. Filter unused rows and fields before the shuffle when the result permits it.',
       ],
       scene: {
         nodes: {
@@ -127,16 +135,17 @@ export default {
         },
         links: { a: { from: 'd1', to: 'm' }, b: { from: 'd2', to: 'net', dash: true, tone: 'gray' } },
         flows: [{ link: 'a', kind: 'read', rate: 2 }],
-        notes: [{ x: 0, y: 18, w: 36, text: 'No network hop needed: the mapper reads straight off local disk.' }],
+        notes: [{ x: 0, y: 18, w: 36, text: 'No network hop for the input: the mapper reads the replica on local disk.' }],
       },
     },
     {
-      short: 'Need 2 sorts',
-      tag: 'problem',
-      title: 'One job is not enough',
+      short: 'Rank by count',
+      tag: 'technique',
+      title: 'Why counting by URL does not rank the URLs',
       body: [
-        'A single MapReduce job can compute page-view counts per URL, but not the <i>top</i> URLs — ranking needs a second sort, just like the log example’s second <code>sort -rn</code> command.',
-        'So real work is almost always a <span class="term">workflow</span> of chained jobs, where job 2’s input directory equals job 1’s output directory.',
+        'Reducer 1 reports 3,631 requests for one page. Reducer 2 reports 4,189 for the icon. Neither knows the global winner: the first shuffle sorted by URL, not by count.',
+        'For the pipeline’s second sort, job 2 reads the counts and sorts by count descending. One final reducer can take the first five, using URL as a tie-breaker.',
+        'A full second sort is not essential for just five results. Each reducer can keep its own best five and a final merge can rank those candidates. A URL outside its local top five already has five better rivals.',
       ],
       scene: {
         nodes: {
@@ -153,9 +162,11 @@ export default {
       tag: 'solution',
       title: 'Workflows: chained jobs, wired by directory name',
       body: [
-        'Hadoop MapReduce has no built-in notion of a workflow: chaining is done implicitly by directory name — job 1 writes to a named directory, job 2 reads the same name. From the framework’s view they are two unrelated jobs.',
-        'A job’s output is valid only once it completes successfully (failed jobs’ partial output is discarded), so a downstream job must wait for every upstream job to finish. <b>Oozie, Azkaban, Luigi, Airflow, Pinball</b> schedule these dependencies.',
-        'Recommendation-system workflows commonly chain <b>50–100 MapReduce jobs</b>. Higher-level tools — <b>Pig, Hive, Cascading, Crunch, FlumeJava</b> — build and wire up multi-stage workflows automatically.',
+        'Jobs are commonly chained into a <span class="term">workflow</span>, so the output of one job is the input of the next. Hadoop MapReduce has no workflow object. The chain is a directory name.',
+        'Job 1 writes a chosen HDFS directory, and job 2 reads that same name. From the framework’s point of view they are two independent jobs.',
+        'A Unix pipe passes bytes through a small in-memory buffer. This chain is different. Each job writes its whole output to a temporary directory, and the next job reads that directory.',
+        'An output directory can exist before the job has succeeded. A scheduler such as Airflow should start the next job only after every producer it depends on has committed its output. Otherwise a downstream report could silently omit unfinished partitions.',
+        'This wait applies between dependent jobs. Inside one job, reducers can start fetching partitions as individual mappers finish.',
       ],
       scene: {
         nodes: {
@@ -170,14 +181,17 @@ export default {
       short: 'Recap',
       tag: 'recap',
       title: 'Recap: storage and execution for batch at scale',
-      body: ['HDFS gives MapReduce a shared, replicated filesystem; MapReduce automates the partition → map → shuffle-sort → reduce pattern you built by hand with Unix pipes, and workflow schedulers chain jobs together.'],
+      body: [
+        'HDFS stores distributed input and output. In a MapReduce job with reducers, the framework sorts each partition before reduction. A map-only job skips that shuffle.',
+        'Chaining jobs is a directory name plus a scheduler, not a Unix pipe.',
+      ],
       compare: {
         head: ['', 'Unix pipeline', 'MapReduce'],
         rows: [
           ['Scale', 'One machine', 'Thousands of machines'],
           ['Storage', 'Local files', 'HDFS, replicated blocks'],
-          ['Sort step', 'Explicit sort command', 'Implicit, always runs'],
-          ['Chaining', 'Pipe, in-memory buffer', 'HDFS directory name + scheduler'],
+          ['Sort step', 'Explicit sort command', 'Implicit before reduction'],
+          ['Chaining', 'Pipe, small in-memory buffer', 'HDFS directory, next job waits'],
         ],
       },
       quiz: {

@@ -94,8 +94,8 @@ export default {
       tag: 'solution',
       title: 'Cheapest fix: a uniqueness constraint',
       body: [
-        'Add <code>UNIQUE(show_id, seat)</code>. Now the second insert violates the constraint and its transaction aborts; the app tells Fan B the seat is gone.',
-        'Alternatively, <b>materialize the conflict</b>: pre-create one row per seat and <code>SELECT … FOR UPDATE</code> it, so both transactions contend for the same row lock.',
+        'In one database, add <code>UNIQUE(show_id, seat)</code>. If both transactions try to commit a booking for show 7, seat 14C, at most one succeeds. Handle a duplicate as “seat taken”.',
+        'Another approach is to <b>materialize the conflict</b>. Pre-create a seat row and conditionally change it from free to booked in the transaction. Only insert the booking if that update succeeds. Both writers now compete for the same row.',
       ],
       changes: ['+ UNIQUE(show_id, seat)', '~ Second insert aborts'],
       metrics: { iso: 'snapshot + constraint', sold: 1 },
@@ -119,8 +119,9 @@ export default {
       tag: 'tradeoff',
       title: 'General fix: serializable isolation',
       body: [
-        'Rules like “at most 2 seats per customer” cannot be a simple constraint. Use <span class="term">serializable</span> isolation and let the database prevent all such anomalies:',
-        '<b>2PL</b> with predicate or index-range locks blocks B until A commits — safe, but slower under contention. <b>SSI</b> lets both run and aborts one at commit when it detects a stale premise — great when conflicts are rare. <b>Serial execution</b> (stored procedures on one thread per partition) works if each transaction is tiny.',
+        'A unique seat prevents duplicate bookings. It does not limit a fan to two different seats. Check the count and insert in one <span class="term">serializable</span> transaction: committed transactions must behave as if they ran one at a time.',
+        '<b>Two-phase locking (2PL)</b> can block conflicting inserts with range locks. <b>Serializable snapshot isolation (SSI)</b> detects risky dependencies and can abort a transaction. Retry the whole transaction, including the count.',
+        'A third option is to execute short transactions serially on the partition that owns the data.',
       ],
       metrics: { iso: 'serializable', sold: 1 },
       good: ['sold'],
@@ -161,8 +162,9 @@ export default {
       tag: 'solution',
       title: 'A paused holder must be fenced',
       body: [
-        'Checkout A gets the lease (token 33), then pauses. The lease expires; B gets it (token 34) and books the seat. A wakes up, still believes it holds the seat, and writes.',
-        'Fix: every write carries the lease’s <span class="term">fencing token</span>, and the database rejects any token lower than one it has already seen. A’s write with 33 is refused.',
+        'Checkout A pauses with token 33. Its lease expires. B gets token 34 and the database accepts B’s booking before A wakes up.',
+        'A <span class="term">fencing token</span> increases with each lease. The database remembers the highest token accepted for this seat. It rejects 33 because it has already seen 34.',
+        'A token alone cannot tell the database that time has passed. To enforce an exact deadline, also check the current holder and expiry atomically when confirming the seat.',
       ],
       changes: ['+ Monotonic fencing token per lease', '+ Storage rejects old tokens'],
       metrics: { iso: 'serializable', sold: 1 },
@@ -188,8 +190,9 @@ export default {
       tag: 'tradeoff',
       title: 'Sharded across regions? Now it is consensus',
       body: [
-        'A single database enforces uniqueness easily. If bookings for one show can be accepted by several leaders (multi-leader or leaderless replication), two regions can both accept 14C and only discover the conflict later.',
-        'A uniqueness constraint needs a <b>linearizable</b> decision: route each show to one leader (partition by show id) or use a consensus-based store. That is Chapter 9’s point — uniqueness is equivalent to consensus, and it costs availability during a network partition (CAP).',
+        'Two regions can each find seat 14C free in a local copy. If both promise a final sale, merging later is too late.',
+        'Make the decision <b>linearizable</b>: all buyers compete for the same seat in one real-time order. Route each show to one authoritative leader. Safe automatic failover needs coordination so an old leader cannot keep selling.',
+        'During a network split, a region that cannot reach the authority must wait or decline. Accepting both and compensating one fan later is a different product promise.',
       ],
       metrics: { iso: 'linearizable per show', sold: 1 },
       scene: {
@@ -212,17 +215,17 @@ export default {
       compare: {
         head: ['Invariant', 'Mechanism', 'From'],
         rows: [
-          ['One booking per seat', 'Unique constraint / FOR UPDATE on seat row', 'Ch 7'],
+          ['One booking per seat', 'Unique constraint or atomic seat claim', 'Ch 7'],
           ['Complex rule (≤ 2 per fan)', 'Serializable: 2PL, SSI or serial', 'Ch 7'],
-          ['Time-limited hold', 'Lease + fencing token', 'Ch 8'],
+          ['Time-limited hold', 'Check holder and expiry; fence stale writes', 'Ch 8'],
           ['Uniqueness across leaders', 'Single leader per key / consensus', 'Ch 9'],
         ],
       },
       quiz: {
-        q: 'Under snapshot isolation, two transactions both check that 14C is free and each inserts its own booking row. Why does neither abort?',
+        q: 'With snapshot isolation and no unique seat constraint, two transactions both see 14C free and insert different booking rows. Why can both commit?',
         options: ['They wrote different rows, so there is no write–write conflict to detect', 'Snapshot isolation allows dirty writes', 'The database crashed'],
         answer: 0,
-        explain: 'This is write skew via a phantom: each transaction’s premise was invalidated by a row that didn’t exist when it read. Only serializable isolation, a constraint or a materialized lock row catches it.',
+        explain: 'This is write skew via a phantom: each transaction’s premise was invalidated by a row that didn’t exist when it read. A unique seat key, an atomic claim on the same seat row or a serializable transaction prevents this outcome.',
       },
       metrics: { sold: 1 },
       good: ['sold'],

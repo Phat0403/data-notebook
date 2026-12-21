@@ -28,11 +28,11 @@ export default {
     {
       short: 'Unbounded data',
       tag: 'setup',
-      title: 'Batch assumes input ends; real data never does',
+      title: 'How long can a fraud alert wait?',
       body: [
-        'Chapter 10’s batch jobs assumed a <b>bounded</b> input of known size. A sort, for example, cannot output anything until it has read the last record, which might have the lowest key.',
-        'Real data is <b>unbounded</b>: users produced data yesterday, today, and will tomorrow. Batch systems slice it artificially into a day’s or an hour’s worth, so output lags by up to a day.',
-        'Shrink the slice to a second, or drop slices entirely and process each event as it happens: that is <span class="term">stream processing</span>. A <span class="term">stream</span> is data made available incrementally over time (stdin, TCP connections, video).',
+        'A suspicious payment arrives one minute after midnight. A job that reads each day’s payments after the day ends will wait almost 24 hours before it can raise an alert.',
+        'A daily file is <b>bounded</b>: it has an end. That makes a global sort possible, since even the last record could have the smallest key. The payment feed is <b>unbounded</b>: there is no last record to wait for.',
+        '<span class="term">Stream processing</span> updates results as records arrive, individually or in small batches. A fraud rule can check a payment against recent activity immediately. It cannot use tomorrow’s payments to decide today’s alert.',
       ],
       metrics: { queue: null, lost: null },
       scene: {
@@ -41,7 +41,7 @@ export default {
           ev: { x: 0, y: 8, label: 'Stream: one event at a time', cells: ['e1', 'e2', 'e3', 'e4', 'e5', 'e6', '…'], tone: 'orange' },
         },
         nodes: {
-          job: { kind: 'batch', x: 26, y: 2.5, label: 'Batch job', sub: 'output a day late' },
+          job: { kind: 'batch', x: 26, y: 2.5, label: 'Batch job', sub: 'after midnight' },
           sp: { kind: 'stream', x: 26, y: 9.5, label: 'Stream processor', sub: 'output in seconds' },
         },
         links: { a: { from: 'day', to: 'job', dash: true }, b: { from: 'ev', to: 'sp' } },
@@ -53,9 +53,9 @@ export default {
       tag: 'technique',
       title: 'Events, producers, consumers, topics',
       body: [
-        'The streaming equivalent of a record is an <span class="term">event</span>: a small, self-contained, immutable object describing something that happened, usually with a timestamp: a page view, a purchase, a temperature reading, a line in a web server log.',
-        'An event is written once by a <span class="term">producer</span> (publisher) and may be processed by many <span class="term">consumers</span> (subscribers). Related events are grouped into a <span class="term">topic</span>, much as a filename groups related records.',
-        'A file or database could connect them, with consumers <b>polling</b> for new events. But the more often you poll, the fewer polls find anything new, so overhead grows. It is better to be <b>notified</b>, and database triggers are too limited for this.',
+        'In a stream, a record is called an <span class="term">event</span>. It is a small, self-contained, immutable object that says what happened at some point in time. It usually carries a timestamp. A page view, a purchase, a temperature reading, or one line of a web server log is an event.',
+        'A <span class="term">producer</span> (publisher or sender) generates the event once. Many <span class="term">consumers</span> (subscribers or recipients) may then process it. Related events are grouped into a <span class="term">topic</span> or stream, the way a filename groups related records.',
+        'A file or a database can sit between them. The producer writes each event, and each consumer <b>polls</b> for anything new since last time. Polling gets expensive as you poll more often: fewer polls find anything new, so the overhead rises. Consumers should be <b>notified</b> instead. Database triggers can react to a change, but they are limited, and they were an afterthought in database design.',
       ],
       callout: { kind: 'insight', text: 'Batch: a file written once, read by many jobs. Streams: an event produced once, consumed by many consumers.' },
       scene: {
@@ -75,19 +75,20 @@ export default {
       tag: 'problem',
       title: 'Two questions that tell messaging systems apart',
       body: [
-        'A <span class="term">messaging system</span> pushes events to consumers. Unlike a Unix pipe or TCP connection (one sender, one receiver), it lets many producers and many consumers share a topic: the <span class="term">publish/subscribe</span> model.',
-        '<b>1. Producers faster than consumers?</b> Drop messages, buffer them in a queue, or apply <span class="term">backpressure</span> (block the sender, as pipes and TCP do with their small fixed buffer). If you queue, what happens when the queue outgrows memory?',
-        '<b>2. Nodes crash or go offline?</b> Durability needs disk writes and/or replication, which costs. If losing some messages is acceptable, you get more throughput and lower latency on the same hardware.',
+        'In <span class="term">publish/subscribe</span> messaging, producers publish to a topic rather than naming each recipient. Subscribers can receive pushed messages or fetch them from a broker.',
+        '<b>1. What if producers outrun consumers?</b> Three broad options: drop messages, buffer them in a queue, or apply <span class="term">backpressure</span> (block the producer). Unix pipes and TCP use backpressure. They have a small fixed buffer, and a full buffer blocks the sender until the recipient drains it.',
+        'If you queue instead, ask what happens when the queue no longer fits in memory. Does the process crash, or does it spill to disk? What does that do to throughput?',
+        '<b>2. What if a node crashes or goes offline?</b> Are messages lost? Durability, as with databases, may mean writing to disk and/or replicating, and that has a cost. If you can afford to lose some messages, the same hardware can give higher throughput and lower latency.',
       ],
       callout: { kind: 'warn', text: 'A missing sensor reading is soon replaced by the next one. But if you are counting events, every lost message makes the counter wrong, and mass drops may go unnoticed.' },
-      metrics: { queue: 9, lost: 0 },
+      metrics: { queue: 7, lost: 0 },
       bad: ['queue'],
       scene: {
         nodes: {
-          p: prod(0, 6, 'Fast producer', { tags: [{ text: '1000 msg/s', tone: 'orange' }] }),
-          c: cons(32, 6, 'Slow consumer', { load: 0.95, state: 'hot', tags: [{ text: '100 msg/s', tone: 'red' }] }),
+          p: prod(0, 6, 'Fast producer'),
+          c: cons(32, 6, 'Slow consumer', { load: 0.95, state: 'hot' }),
         },
-        groups: { q: { x: 10, y: 5, label: 'Buffer grows', cells: ['m9', 'm8', 'm7', 'm6', 'm5', 'm4', 'm3'], tone: 'orange' } },
+        groups: { q: { x: 10, y: 5, label: 'Buffer grows', cells: ['m1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7'], tone: 'orange' } },
         links: { a: { from: 'p', to: 'q.0' }, b: { from: 'q.6', to: 'c' } },
         flows: [{ link: 'a', kind: 'event', rate: 3 }, { link: 'b', kind: 'event', rate: 0.5 }],
         notes: [{ x: 6, y: 11, w: 24, text: 'Options: drop · queue · backpressure (block producer)' }],
@@ -98,11 +99,12 @@ export default {
       tag: 'technique',
       title: 'Direct messaging: no intermediary',
       body: [
-        'Some systems connect producers straight to consumers: <b>UDP multicast</b> for low-latency stock feeds (the producer remembers packets to retransmit), brokerless libraries like <b>ZeroMQ</b> and nanomsg, <b>StatsD</b>/Brubeck metrics over unreliable UDP, and <span class="term">webhooks</span>, where a service calls a registered callback URL whenever an event occurs.',
-        'They work well in their niche, but application code must expect message loss. They generally assume producers and consumers stay online. An offline consumer misses messages, and if a retrying producer crashes, its retry buffer is gone.',
+        'Some systems talk directly, with no broker in the middle. <b>UDP multicast</b> carries low-latency feeds such as stock-market data. UDP can drop packets, so the producer remembers what it sent and retransmits on demand.',
+        '<b>ZeroMQ</b> and nanomsg do brokerless publish/subscribe over TCP or IP multicast. <b>StatsD</b> and Brubeck collect metrics over unreliable UDP. A <span class="term">webhook</span> is a direct HTTP or RPC call to a callback URL registered for the event.',
+        'These designs fit the cases they were built for, but the application has to expect loss. They also assume producers and consumers stay online. Protocols can retransmit packets lost in the network. An offline consumer still misses what was sent while it was unreachable. If the producer retries failed deliveries and then crashes, the buffer of messages it meant to retry is gone.',
       ],
       callout: { kind: 'book', text: 'StatsD counters are only correct if every message arrives, so over UDP they are at best approximate.' },
-      metrics: { queue: 0, lost: 3 },
+      metrics: { queue: 0, lost: 1 },
       bad: ['lost'],
       scene: {
         nodes: {
@@ -120,9 +122,10 @@ export default {
       tag: 'solution',
       title: 'A message broker sits in the middle',
       body: [
-        'A <span class="term">message broker</span> (message queue) is a server, essentially a database optimized for message streams. Producers write to it, consumers read from it, and both connect as clients.',
-        'Clients can come and go, since durability is now the broker’s job (memory only, or disk too). Faced with slow consumers, brokers usually allow <b>unbounded queueing</b> instead of dropping messages or applying backpressure.',
-        'Consumers become <b>asynchronous</b>: the producer only waits for the broker to confirm it has buffered the message. Delivery happens later, usually within a fraction of a second, but much later if a backlog builds up.',
+        'A <span class="term">message broker</span> (also called a message queue) is a server. It is a kind of database optimized for message streams. Producers and consumers connect as clients. Producers write messages to the broker. Consumers receive them by reading from the broker.',
+        'Because the data sits in one place, clients can connect, disconnect, and crash. Durability is the broker’s problem. Some brokers keep messages only in memory. Others write them to disk, depending on configuration, so a broker crash does not lose them.',
+        'A queue absorbs bursts, but memory and disk are finite. Check what happens at capacity: does the broker block publishers, reject writes, or discard messages?',
+        'Consumers are then <b>asynchronous</b>. The producer waits only until the broker confirms it has buffered the message. It does not wait until a consumer has processed it. Delivery happens later, often within a fraction of a second, and sometimes much later if a backlog has built up.',
       ],
       metrics: { queue: 4, lost: 0 },
       good: ['lost'],
@@ -143,7 +146,7 @@ export default {
       tag: 'tradeoff',
       title: 'Brokers compared to databases',
       body: [
-        'Some brokers even take part in two-phase commit (XA/JTA), which makes them look like databases. Practical differences remain, in the traditional view standardized by <b>JMS</b> and <b>AMQP</b> (RabbitMQ, ActiveMQ, HornetQ, Qpid, TIBCO EMS, IBM MQ, Azure Service Bus).',
+        'Some brokers can join a two-phase commit using XA or JTA, so they look a lot like databases. The traditional broker, the one standardized by <b>JMS</b> and <b>AMQP</b>, is still different in practice. That includes RabbitMQ, ActiveMQ, HornetQ, Qpid, TIBCO Enterprise Message Service, IBM MQ, and Azure Service Bus.',
       ],
       compare: {
         head: ['', 'Database', 'Message broker'],
@@ -170,20 +173,20 @@ export default {
       tag: 'technique',
       title: 'Load balancing vs. fan-out',
       body: [
-        '<span class="term">Load balancing</span>: each message goes to <b>one</b> consumer, so consumers share the work. This helps when messages are expensive to process (AMQP: several clients on one queue; JMS: shared subscription).',
-        '<span class="term">Fan-out</span>: each message goes to <b>all</b> consumers, which “tune in” independently, like several batch jobs reading one input file (JMS topic subscriptions, AMQP exchange bindings).',
-        'The two combine: two consumer groups each receive every message, but within a group only one node gets each one.',
+        '<span class="term">Load balancing</span> delivers each message to <b>one</b> consumer, so the consumers share the work. The broker may assign messages arbitrarily. This is what you want when messages are expensive to process and you add consumers to parallelize. In AMQP, several clients consume from the same queue. In JMS, this is a shared subscription.',
+        '<span class="term">Fan-out</span> delivers each message to <b>all</b> of the consumers. Each one tunes in to the same broadcast and does not affect the others. That is the streaming version of several batch jobs reading one input file. JMS does this with topic subscriptions. AMQP does it with exchange bindings.',
+        'The two patterns combine. Two separate groups can each receive every message, while inside a group only one node receives each message.',
       ],
-      callout: { kind: 'book', text: 'Figure 11-1: (a) consumer 1 gets m1, m3, m5 and consumer 2 gets m2, m4; (b) both get m1…m5.' },
+      callout: { kind: 'book', text: 'Figure 11-1: (a) consumer 1 gets m2 and m4, consumer 2 gets m1 and m3, and m5 is still only at the broker; (b) both consumers get m1 through m4.' },
       scene: {
         zones: [{ x: -3, y: -2, w: 20, h: 18, label: '(a) load balancing', tone: 'blue' }, { x: 19, y: -2, w: 20, h: 18, label: '(b) fan-out', tone: 'teal' }],
         nodes: {
           b1: { kind: 'queue', x: 2, y: 6, label: 'Broker' },
-          lc1: cons(12, 2, 'Consumer 1', { sub: 'm1 m3 m5' }),
-          lc2: cons(12, 11, 'Consumer 2', { sub: 'm2 m4' }),
+          lc1: cons(12, 2, 'Consumer 1', { sub: 'm2 m4' }),
+          lc2: cons(12, 11, 'Consumer 2', { sub: 'm1 m3' }),
           b2: { kind: 'queue', x: 24, y: 6, label: 'Broker' },
-          fc1: cons(34, 2, 'Consumer 1', { sub: 'm1…m5' }),
-          fc2: cons(34, 11, 'Consumer 2', { sub: 'm1…m5' }),
+          fc1: cons(30, 2, 'Consumer 1', { sub: 'm1…m4' }),
+          fc2: cons(30, 11, 'Consumer 2', { sub: 'm1…m4' }),
         },
         links: { a: { from: 'b1', to: 'lc1' }, b: { from: 'b1', to: 'lc2' }, c: { from: 'b2', to: 'fc1' }, d: { from: 'b2', to: 'fc2' } },
         flows: [{ link: 'a', kind: 'event', rate: 0.8 }, { link: 'b', kind: 'event', rate: 0.8 }, { link: 'c', kind: 'event', rate: 1.6 }, { link: 'd', kind: 'event', rate: 1.6 }],
@@ -194,10 +197,10 @@ export default {
       tag: 'technique',
       title: 'Acknowledgments and redelivery',
       body: [
-        'A consumer can crash halfway through a message. So brokers use <span class="term">acknowledgments</span>: the client tells the broker explicitly when it has finished, and only then is the message removed.',
-        'If the connection closes or times out without an ack, the broker assumes the message was not processed and <b>redelivers</b> it to another consumer.',
+        'A worker records a refund, then loses its connection before its <span class="term">acknowledgment</span> reaches the queue. The broker cannot tell whether the worker crashed before or after recording the refund.',
+        'With manual acknowledgments, the broker can <b>redeliver</b> an unacknowledged message. Acknowledge too early and a crash can lose work. Acknowledge after the write and the next worker may repeat it.',
       ],
-      callout: { kind: 'warn', text: 'The message may actually have been fully processed and only the ack lost in the network. Handling that needs an atomic commit protocol (Chapter 9).' },
+      callout: { kind: 'warn', text: 'For a refund recorded in one database, insert the unique refund ID and apply the credit in one transaction. On redelivery, skip an already recorded ID. Only acknowledge after commit.' },
       scene: {
         timeline: {
           w: 36, span: [0, 10], axis: 'time →',
@@ -219,8 +222,8 @@ export default {
       tag: 'insight',
       title: 'Load balancing + redelivery = reordering',
       body: [
-        'Figure 11-2: consumer 2 crashes while processing <b>m3</b>, at the same moment consumer 1 is processing <b>m4</b>. m3 is redelivered to consumer 1, which ends up processing <b>m4, m3, m5</b>, a different order from the one producer 1 sent.',
-        'Even if the broker otherwise preserves order (JMS and AMQP both require it), combining load balancing with redelivery <b>inevitably</b> reorders messages. Harmless for independent messages; a problem when there are causal dependencies between them.',
+        'Figure 11-2: consumers normally process messages in the order the producers sent them. Consumer 2 crashes while processing <b>m3</b>, at the same time as consumer 1 is processing <b>m4</b>. The unacknowledged m3 is redelivered to consumer 1. Consumer 1 then processes <b>m4, m3, m5</b>. That is not the order producer 1 sent.',
+        'The broker dispatched m3 first. That does not guarantee it finishes first across workers. If m3 creates an account and m4 updates it, route both to the same ordered worker and finish the create before applying the update.',
       ],
       scene: {
         timeline: {
@@ -245,8 +248,8 @@ export default {
       tag: 'recap',
       title: 'Recap: getting events from producers to consumers',
       body: [
-        'Streams are the unbounded counterpart of batch input. Messaging systems differ in how they handle overload (drop, buffer, backpressure) and crashes (durability).',
-        'Brokers centralize buffering and durability, delete messages once acknowledged, and support load balancing and fan-out. Redelivery after a crash can reorder messages.',
+        'A stream is the unbounded counterpart of a batch input. Messaging systems differ on two questions: what happens when producers outrun consumers (drop, queue, or backpressure), and whether a crash loses messages.',
+        'A JMS or AMQP broker centralizes the queue and the durability. It deletes a message once the consumer acknowledges it. It can load-balance or fan out. Redelivery after a crash can still reorder messages, as in Figure 11-2.',
       ],
       compare: {
         head: ['', 'Direct messaging', 'Message broker (JMS/AMQP)'],
@@ -258,7 +261,7 @@ export default {
         ],
       },
       quiz: {
-        q: 'Why does a JMS/AMQP broker that preserves order still deliver m4 before m3 in Figure 11-2?',
+        q: 'Why does consumer 1 process m4 before m3 even though the broker dispatched m3 first?',
         options: ['Load balancing plus redelivery of an unacknowledged message', 'The producer sent them out of order', 'UDP lost m3 in the network'],
         answer: 0,
         explain: 'Consumer 2 crashed holding m3 without acknowledging it. The broker redelivered m3 to consumer 1, which had already started on m4.',
@@ -268,11 +271,12 @@ export default {
         nodes: {
           p: prod(0, 6, 'Producer'),
           b: { kind: 'queue', x: 14, y: 6, label: 'Broker', sub: 'ack → delete' },
-          c1: cons(28, 2, 'Consumer 1'),
-          c2: cons(28, 10, 'Consumer 2', { state: 'down' }),
+          c1: cons(28, 2, 'Consumer 1', { sub: 'm4, then m3' }),
+          c2: cons(28, 10, 'Consumer 2', { state: 'down', sub: 'crashed on m3' }),
         },
         links: { a: { from: 'p', to: 'b' }, c: { from: 'b', to: 'c1' }, d: { from: 'b', to: 'c2', broken: true } },
         flows: [{ link: 'a', kind: 'event', rate: 1 }, { link: 'c', kind: 'event', rate: 1.5, bounce: true, backKind: 'res' }],
+        notes: [{ x: 2, y: 13, w: 16, text: 'Unacked m3 is redelivered after m4' }],
       },
     },
   ],

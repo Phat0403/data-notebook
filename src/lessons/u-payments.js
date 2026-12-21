@@ -45,8 +45,8 @@ export default {
       tag: 'problem',
       title: 'The client times out. Did it work?',
       body: [
-        'The mobile app sends “transfer 50” and the response never arrives. Chapter 8: with an unreliable network you <b>cannot tell</b> whether the request was lost, the server crashed before committing, or the commit succeeded and the response was lost.',
-        'The user taps “retry”.',
+        'Alice sends “transfer 50” and times out. From the phone, a lost request and a lost response look the same. In the diagram the server committed, but Alice never received its reply.',
+        'If the app retries, how can the server tell a second attempt from a second transfer?',
       ],
       metrics: { charged: '1 or 2?', balanced: '?' },
       bad: ['charged'],
@@ -83,8 +83,9 @@ export default {
       tag: 'solution',
       title: 'Idempotency key: retries become no-ops',
       body: [
-        'The app generates a unique <span class="term">idempotency key</span> per transfer (a UUID) and sends it with every attempt. The API inserts the key into a table with a <b>unique constraint</b> in the same transaction as the ledger rows.',
-        'A retry hits the constraint; the API returns the stored result instead of moving money again. Now the operation is <span class="term">idempotent</span>: doing it twice has the effect of doing it once.',
+        'Create one <span class="term">idempotency key</span> for the transfer, not one per HTTP attempt. In a single database transaction, claim the unique key, write both ledger entries and save the result.',
+        'On a duplicate, look up the committed result. Return it only if the customer, recipient and amount match. Reject a reused key with different details.',
+        'This makes retries <span class="term">idempotent</span>: repeating the same operation has the effect of running it once.',
       ],
       changes: ['+ Client-generated transfer id', '+ UNIQUE(transfer_id) in same txn'],
       metrics: { charged: 1, balanced: 'yes' },
@@ -126,8 +127,9 @@ export default {
       tag: 'solution',
       title: 'Record the intent once, apply it idempotently',
       body: [
-        'Instead: write one <b>event</b> — “top-up 7f3 requested” — to a durable, ordered log in a single local transaction. Separate consumers act on it: one calls the processor (passing 7f3 as its idempotency key), one credits the wallet when “card charged 7f3” arrives.',
-        'Consumers may crash and re-read events; each step dedupes on 7f3, so effects happen <b>exactly once</b> even though delivery is at-least-once.',
+        'Store the unique top-up ID and a “requested” event together in the local database. The charge consumer calls the card processor with the same key, 7f3, on every attempt.',
+        'What if it crashes after the charge but before recording “charged”? The processor must recognize the key and return the previous result throughout the retry window. Otherwise reconcile the charge before retrying.',
+        'Once the charge is confirmed, record “charged”. The wallet consumer must save the credit and its deduplication record in <b>one transaction</b>. A replay can then deliver the event twice without crediting twice.',
       ],
       changes: ['- 2PC', '+ Event log as source of truth', '+ Idempotent consumers keyed by 7f3'],
       metrics: { charged: 1, balanced: 'eventually' },
@@ -142,7 +144,7 @@ export default {
           wdb: { kind: 'db', x: 33, y: 13, label: 'Wallet DB' },
         },
         links: { a: { from: 'api', to: 'log', label: 'requested' }, b: { from: 'log', to: 'pc' }, c: { from: 'pc', to: 'proc', label: 'key 7f3' }, d: { from: 'pc', to: 'log', curve: 0.25, label: 'charged', dash: true }, e: { from: 'log', to: 'wc' }, f: { from: 'wc', to: 'wdb' } },
-        flows: [{ link: 'a', kind: 'event', rate: 0.6 }, { link: 'b', kind: 'event', rate: 0.6 }, { link: 'c', kind: 'req', bounce: true, rate: 0.6 }, { link: 'e', kind: 'event', rate: 0.6 }, { link: 'f', kind: 'write', rate: 0.6 }],
+        flows: [{ link: 'a', kind: 'event', rate: 0.6 }, { link: 'b', kind: 'event', rate: 0.6 }, { link: 'c', kind: 'req', bounce: true, rate: 0.6 }, { link: 'd', kind: 'event', rate: 0.6 }, { link: 'e', kind: 'event', rate: 0.6 }, { link: 'f', kind: 'write', rate: 0.6 }],
       },
     },
     {
@@ -166,7 +168,7 @@ export default {
       short: 'Recap',
       tag: 'recap',
       title: 'Recap: exactly-once effects',
-      body: ['You cannot get exactly-once delivery over a network, but you can get exactly-once effects: at-least-once delivery plus idempotent processing.'],
+      body: ['A retry can repeat a message. For one effect, keep retrying until confirmed and deduplicate at every destination, including the external processor. Rebuilding a balance must never reissue a charge.'],
       compare: {
         head: ['Risk', 'Defence', 'From'],
         rows: [

@@ -6,7 +6,7 @@ export default {
   chapter: 9,
   order: 9,
   title: 'Fault-Tolerant Consensus and Coordination Services',
-  summary: 'Agreement, integrity, validity, termination — and why ZooKeeper-style services exist to outsource this hard problem.',
+  summary: 'Consensus decides one value with agreement, integrity, validity, and termination. ZooKeeper outsources that decision.',
   minutes: 18,
   level: 'advanced',
   pages: '354–365',
@@ -17,12 +17,12 @@ export default {
     { id: 'epoch', label: 'Epoch', icon: 'Hash' },
   ],
   goals: [
-    { text: 'The four formal properties of consensus: agreement, integrity, validity, termination', step: 1 },
-    { text: 'Real algorithms (VSR, Paxos, Raft, Zab) implement total order broadcast directly', step: 3 },
-    { text: 'Breaking the leader-election chicken-and-egg with epoch numbers and quorums', step: 5 },
-    { text: 'Limitations: majorities, fixed membership, timeout sensitivity', step: 6 },
-    { text: 'What ZooKeeper/etcd give you beyond consensus: locks, fencing tokens, failure detection, watches', step: 7 },
-    { text: 'Using it for work allocation, service discovery and membership', step: 8 },
+    { text: 'Consensus: one agreed value, decided once, actually proposed, and a live node eventually decides.', step: 1 },
+    { text: 'VSR, Raft, and Zab broadcast a sequence. Multi-Paxos is Paxos doing the same.', step: 3 },
+    { text: 'Each epoch has one leader. A higher epoch wins, and a majority vote checks the leader is still current.', step: 5 },
+    { text: 'Consensus needs a majority, usually a fixed voter set, and timeouts that can thrash on a bad link.', step: 6 },
+    { text: 'ZooKeeper adds leases, zxid fencing tokens, ephemeral nodes, and watches on top of the log.', step: 7 },
+    { text: 'Use it to pick a leader or assign partitions. Service discovery itself does not need consensus.', step: 8 },
   ],
   steps: [
     {
@@ -30,8 +30,11 @@ export default {
       tag: 'setup',
       title: 'Consensus, formalized',
       body: [
-        'Several customers race for the last airline seat, the same theater seat, or the same username: a <span class="term">consensus algorithm</span> decides which proposal wins. Formally, nodes <b>propose</b> values and the algorithm <b>decides</b> one, satisfying: <b>uniform agreement</b> (no two nodes decide differently), <b>integrity</b> (no node decides twice), <b>validity</b> (the decided value was actually proposed by someone), and <b>termination</b> (every non-crashed node eventually decides).',
-        'Termination is the fault-tolerance property — a dictator node satisfies the first three trivially, but if it fails, the system stalls forever: not fault-tolerant, exactly what happened to 2PC\'s coordinator.',
+        'Several customers race for the last seat or the same username. A <span class="term">consensus algorithm</span> decides which proposal wins. Nodes <b>propose</b> values. The algorithm <b>decides</b> one.',
+        '<b>Uniform agreement</b>: no two nodes decide differently. <b>Integrity</b>: no node decides twice. <b>Validity</b>: the decided value was proposed by some node. <b>Termination</b>: every node that has not crashed eventually decides.',
+        'Agreement, integrity, and validity are safety. Termination is liveness. A dictator satisfies safety, then stalls forever if it crashes.',
+        '2PC\'s coordinator is that dictator. In this model a crash is permanent: the node does not come back. Waiting for it does not count, so 2PC fails termination.',
+        'Atomic commit is not literally this formal problem: plain consensus may decide <i>any</i> proposed value, but atomic commit must decide abort the instant one participant votes no, and may decide commit only if every participant agreed. The two problems can still be converted into each other, so 2PC is a consensus algorithm in spirit, just one that never fixes termination.',
       ],
       metrics: { quorum: '?', epoch: '?' },
       scene: {
@@ -50,8 +53,9 @@ export default {
       tag: 'insight',
       title: 'Termination needs a majority alive',
       body: [
-        'Safety properties (agreement, integrity, validity) can always be guaranteed, even through a severe outage — a large failure can stop the system making progress, but it can\'t make it decide something invalid.',
-        'Any consensus algorithm provably requires a <b>majority</b> of nodes functioning to guarantee termination: 3 nodes tolerate 1 failure, 5 tolerate 2. Most algorithms also assume no <span class="term">Byzantine faults</span> (nodes lying or sending contradictory messages) — Byzantine-tolerant consensus is possible below one-third faulty nodes, but it is rarely used in practice.',
+        'Most implementations keep agreement, integrity, and validity even if a majority fails or the network is badly broken. A large outage can stop progress. It cannot make the algorithm decide an invalid value.',
+        'Termination needs a majority of nodes up and reachable. Three nodes tolerate one failure. Five tolerate two.',
+        'Most algorithms assume no <span class="term">Byzantine faults</span>: a node does not lie or contradict itself. Byzantine consensus exists if fewer than one third of the nodes are faulty. It is rarely used.',
       ],
       metrics: { quorum: '3 of 5' },
       scene: {
@@ -68,8 +72,10 @@ export default {
       tag: 'technique',
       title: 'VSR, Paxos, Raft, Zab',
       body: [
-        'The best-known fault-tolerant consensus algorithms are <span class="term">Viewstamped Replication (VSR)</span>, <span class="term">Paxos</span>, <span class="term">Raft</span>, and <span class="term">Zab</span>. They share high-level ideas but differ in detail — implementing one yourself is hard and best avoided.',
-        'Most of them don\'t literally decide a single value once; instead they decide on a <b>sequence</b> of values, making them <b>total order broadcast</b> algorithms: each round of consensus corresponds to delivering one message. Agreement ⇒ same messages, same order everywhere; integrity ⇒ no duplicates; validity ⇒ no corrupted/fabricated messages; termination ⇒ no messages lost. VSR, Raft and Zab implement total order broadcast directly (more efficient than one-value-at-a-time); Paxos calls this optimization Multi-Paxos.',
+        'The best-known algorithms are <span class="term">Viewstamped Replication (VSR)</span>, <span class="term">Paxos</span>, <span class="term">Raft</span>, and <span class="term">Zab</span>. The ideas overlap. The details differ. Implementing one yourself is hard. Avoid it.',
+        'Most of them decide a sequence, not one value. That is <span class="term">total order broadcast</span>: each round delivers one message.',
+        'Agreement: same messages, same order, everywhere. Integrity: no duplicates. Validity: the message was proposed, not invented. Termination: messages are not lost.',
+        'VSR, Raft, and Zab run that broadcast directly. One value at a time is slower. In Paxos that optimization is Multi-Paxos.',
       ],
       metrics: { quorum: '3 of 5' },
       scene: {
@@ -84,8 +90,9 @@ export default {
       tag: 'problem',
       title: 'To elect a leader, don\'t we need a leader?',
       body: [
-        'Single-leader replication already orders writes — isn\'t that total order broadcast already? The catch is <b>how the leader is chosen</b>. A manually configured leader is a "dictatorial" consensus — it works, but fails termination since a human must intervene if it dies.',
-        'Automatic failover gets closer to fault-tolerant total order broadcast — but risks split brain, which itself needs consensus to prevent. So: to elect a leader we seem to need consensus, and consensus-as-TOB seems to need a leader. How do these algorithms escape that loop?',
+        'Single-leader replication orders writes. That looks like total order broadcast. The difference is how the leader is chosen.',
+        'A human-picked leader is the dictator form of consensus. It works until that node dies. Then a person must step in, so termination fails.',
+        'Automatic failover is closer, and it can elect two leaders. Stopping that split brain is itself consensus. The algorithms seem to need a leader in order to elect a leader.',
       ],
       metrics: { quorum: '?', epoch: '?' },
       scene: {
@@ -101,19 +108,20 @@ export default {
       tag: 'solution',
       title: 'Epoch numbering and quorums break the loop',
       body: [
-        'The trick: these protocols use a leader internally, but <b>don\'t guarantee it\'s unique</b> — only that within each <span class="term">epoch number</span> (ballot number in Paxos, view number in VSR, term number in Raft) the leader is unique. Whenever the current leader seems dead, a new election increments the epoch; a higher epoch always wins over a lower one.',
-        'Before deciding anything, a leader must check no higher-epoch leader exists — using a <b>quorum vote</b>: a node votes for a proposal only if it knows of no higher epoch. Since both leader election and every decision need a majority, at least one voting node will have witnessed any more-recent election, so a majority-approved decision is provably safe. This resembles 2PC\'s prepare phase, but a consensus algorithm needs only a <b>majority</b>, not every participant, and defines an explicit recovery process after a leader change.',
+        'These protocols use a leader, and they <b>do not promise it is the only one</b>. Inside one <span class="term">epoch</span> the leader is unique. Paxos calls the epoch a ballot, VSR a view, Raft a term. If the leader seems dead, an election increments the epoch. The higher epoch wins.',
+        'Before a leader decides, it checks that no higher epoch exists. It asks for a <b>quorum vote</b>. A node votes yes only if it knows of no higher epoch.',
+        'Election also needs a majority. If a newer election happened, at least one voter on this proposal has seen it. A majority yes means this leader still holds the epoch.',
+        'The vote looks like 2PC prepare. Consensus needs a majority, not every node, and it recovers after a new leader is chosen.',
       ],
       metrics: { quorum: '3 of 5', epoch: '1 → 2' },
       good: ['epoch'],
       scene: {
         timeline: {
           w: 36, span: [0, 10],
-          lanes: [L('a', 'Node A'), L('b', 'Node B'), L('c', 'Node C')],
+          lanes: [L('a', 'Node A'), L('b', 'Node B')],
           items: [
             { op: 'epoch 1 leader', lane: 'a', t: 1 },
             { msg: 'vote request', lane: 'a', to: 'b', t: 1.6, t2: 2.8, tone: 'blue' },
-            { note: 'also sent to every other node', lane: 'c', t: 1.8 },
             { mark: 'A suspected dead', t: 4.5, tone: 'red' },
             { op: 'epoch 2 leader', lane: 'b', t: 5.5, tone: 'violet' },
             { msg: 'higher epoch wins', lane: 'b', to: 'a', t: 6, t2: 7.4, tone: 'violet' },
@@ -126,8 +134,13 @@ export default {
       tag: 'tradeoff',
       title: 'Limitations of consensus',
       body: [
-        'Voting before deciding is a form of <b>synchronous replication</b> — slower than the asynchronous replication many systems choose for performance, accepting some data loss on failover instead. A strict majority is always required: 3 nodes to tolerate 1 failure, 5 for 2; if a network split leaves no majority reachable on either side, that side simply blocks.',
-        'Most algorithms assume a <b>fixed node set</b> — dynamic membership extensions exist but are far less well understood. And they rely on <b>timeouts</b> to detect failure: in networks with variable delay, a node can falsely suspect a healthy leader, triggering frequent, costly re-elections. Raft specifically has a known pathological case: one unreliable link can make leadership bounce back and forth forever, stalling all progress even though the rest of the network is fine.',
+        'Voting before a decision is synchronous replication. Many databases replicate asynchronously instead, and accept that failover can lose committed writes.',
+        'Consensus always needs a strict majority. Three nodes tolerate one failure. Five tolerate two.',
+        'If a network cut separates nodes, only the side that still has a majority makes progress. The rest is blocked.',
+        'Most algorithms assume a fixed set of voters. Dynamic membership exists, and it is much less well understood.',
+        'Failure detection uses timeouts. With variable delay, a node can call a healthy leader dead. Elections then crowd out useful work.',
+        'Raft has a known edge case. If one link stays unreliable and the rest of the network is fine, leadership bounces between two nodes, or the leader is forced to resign again and again.',
+        'The system then effectively never makes progress. Other consensus algorithms have similar problems.',
       ],
       metrics: { quorum: '2 of 3', epoch: 2 },
       bad: ['quorum'],
@@ -150,8 +163,11 @@ export default {
       tag: 'case',
       title: 'What ZooKeeper and etcd actually offer',
       body: [
-        'ZooKeeper and etcd look like tiny, in-memory key-value stores (though they persist to disk) — not meant for your whole dataset. Modeled after Google\'s Chubby lock service, they bundle total order broadcast with features distributed systems need: <b>linearizable atomic operations</b> (compare-and-set for locks, usually as a self-expiring <span class="term">lease</span>); <b>total ordering</b>, giving every operation a monotonically increasing <code>zxid</code> usable as a <span class="term">fencing token</span>; <b>failure detection</b> via client sessions and heartbeats, with <span class="term">ephemeral nodes</span> deleted automatically when a session times out; and <b>event notifications</b> (watches), so clients learn about changes without polling.',
-        'Only the atomic operations truly require consensus — but the <i>combination</i> is what makes these services so broadly useful for coordination.',
+        'ZooKeeper and etcd are small key-value stores. The data is meant to fit in memory, and they still write it to disk. Do not put the whole dataset there.',
+        'They follow Google\'s Chubby lock service. They replicate with total order broadcast.',
+        'Linearizable compare-and-set is usually a <span class="term">lease</span> that expires. Each operation gets a monotonic <code>zxid</code> and a <code>cversion</code>. That number is a <span class="term">fencing token</span>.',
+        'Sessions and heartbeats detect failure. <span class="term">Ephemeral nodes</span> are deleted when a session times out. Watches tell a client about a change, so it does not poll.',
+        'Only the atomic operations need consensus. The combination is what makes the service useful.',
       ],
       metrics: { quorum: '3 or 5 nodes', epoch: 2 },
       scene: {
@@ -170,8 +186,10 @@ export default {
       tag: 'technique',
       title: 'Allocating work and finding services',
       body: [
-        'A common pattern: several process instances need exactly one chosen as leader/primary, with automatic takeover on failure — useful for databases and job schedulers alike. Or a partitioned resource must be assigned to nodes, rebalanced as nodes join or leave — done with atomic ops, ephemeral nodes and notifications (libraries like Apache Curator wrap the low-level recipes).',
-        'ZooKeeper itself runs on just 3–5 nodes doing majority votes, while "outsourcing" coordination to potentially thousands of application nodes — it holds slow-changing facts ("node X leads partition 7"), not high-frequency application state. For <span class="term">service discovery</span> (finding an IP for a service name), consensus is not actually required — DNS\'s cached, non-linearizable lookups are usually fine, since availability matters more than freshness there. But because leader election already needs consensus, it\'s natural to also publish leader identity through the same system, often via read-only caching replicas that serve non-linearizable reads without voting.',
+        'Several processes need exactly one leader, with automatic takeover. Databases and job schedulers both do this. A partitioned resource is assigned the same way, and rebalanced as nodes join or leave. Atomic ops, ephemeral nodes, and watches do the work. Apache Curator wraps those recipes.',
+        'ZooKeeper usually runs on 3 or 5 nodes and votes among them. Clients can number in the thousands. It stores slow facts, such as which node leads partition 7, not state that changes thousands of times a second.',
+        '<span class="term">Service discovery</span> finds which IP serves a name. It does not require consensus. DNS is cached and not linearizable. A slightly stale answer is usually fine. Availability matters more than freshness.',
+        'Leader election does need consensus. If the cluster already knows the leader, it can publish that too. Read-only caching replicas follow the log, do not vote, and serve reads that need not be linearizable.',
       ],
       metrics: { quorum: '3–5 nodes', epoch: 2 },
       scene: {
@@ -190,8 +208,8 @@ export default {
       tag: 'technique',
       title: 'Membership services',
       body: [
-        'ZooKeeper-like systems continue a research line on <span class="term">membership services</span> going back to the 1980s, used in highly reliable systems like air traffic control. Due to unbounded network delay, no node can reliably detect another\'s failure alone — but pairing failure detection <b>with consensus</b> lets the cluster agree on exactly who is currently a live member.',
-        'That agreement is genuinely useful even if occasionally a live node is wrongly declared dead: for example, choosing a leader can be as simple as "the lowest-numbered current member" — which only makes sense if every node shares the same view of the membership.',
+        'A <span class="term">membership service</span> says which nodes are live. The research goes back to the 1980s, including air-traffic control. Unbounded delay means one node cannot reliably detect another\'s failure alone. Failure detection <b>plus consensus</b> lets the cluster agree who is a member.',
+        'The agreement is useful even if a live node is sometimes declared dead. The leader can be the lowest-numbered current member. That rule works only if every node shares the same membership.',
       ],
       metrics: { quorum: '2 of 3', epoch: 2 },
       scene: {
@@ -206,8 +224,8 @@ export default {
       tag: 'recap',
       title: 'Recap: consensus is everywhere, in disguise',
       body: [
-        'A striking fact closes the chapter: linearizable compare-and-set, atomic transaction commit, total order broadcast, locks/leases, membership services, and uniqueness constraints are all <b>reducible to consensus</b> — solve one and you can build the rest.',
-        'A single leader makes all of these easy, until it fails. Then you have three choices: wait for it (blocks forever if it never returns), fail over manually (consensus by human "act of God", slow), or run an automatic, proven consensus algorithm. Having a leader only "kicks the can down the road" — consensus is still needed, just less often, for leadership itself.',
+        'Linearizable compare-and-set, atomic commit, total order broadcast, locks and leases, membership, and unique keys all <b>reduce to consensus</b>. Solve one, and you can build the rest.',
+        'One leader makes all of these easy, until it fails. Then you wait for it, and you can wait forever. Or a human picks a new leader, which is slow. Or an automatic consensus algorithm picks one. A leader only moves the consensus problem to leadership changes, where it happens less often.',
       ],
       metrics: { quorum: '2 of 3', epoch: 2 },
       compare: {
@@ -218,6 +236,7 @@ export default {
           ['Total order broadcast', 'Must agree on message order'],
           ['Locks / leases', 'Must agree who holds the lock'],
           ['Membership service', 'Must agree who is alive'],
+          ['Uniqueness constraint', 'Must agree which conflicting create wins'],
         ],
       },
       quiz: {

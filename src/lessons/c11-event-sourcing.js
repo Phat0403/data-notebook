@@ -27,9 +27,11 @@ export default {
       tag: 'setup',
       title: 'Event sourcing: the same idea, one level up',
       body: [
-        '<span class="term">Event sourcing</span>, from the Domain-Driven Design community, also stores a log of change events — but at a different level of abstraction than CDC.',
-        'In CDC, the application mutates the database freely, and the change log is extracted underneath it at a low level (e.g. parsing the replication log), so the app need not know CDC is happening. In event sourcing, the application is explicitly built around an <b>append-only event log</b>: updates and deletes are discouraged or forbidden, and events are designed to mirror things that happened at the application level.',
-        'The event log resembles the chronicle data model and the fact table of a star schema (Chapter 3). Specialized stores like Event Store exist, but any conventional database or log-based broker can support this style.',
+        '<span class="term">Event sourcing</span> comes from the Domain-Driven Design community. Like CDC, it stores every change to application state as a log of events. The difference is the level of abstraction.',
+        'With CDC, the application updates and deletes records in the usual mutable way. The change log is extracted underneath it, for example by parsing the replication log. The application does not need to know that CDC is happening, and the write order matches what was actually written, so the Figure 11-4 race does not arise.',
+        'With event sourcing, the application is built on immutable events written to an <b>append-only event log</b>. Updates and deletes are discouraged or prohibited. Events are designed to mirror something that happened at the application level.',
+        'A common slip is treating “StockLevelUpdated(sku, 41)” as an event-sourcing event. It is really a CDC-style snapshot of a mutation. A genuine event-sourcing event says what happened — “ItemSold(sku, 1)” — and the current stock level is derived by folding every such event, not read off the latest one.',
+        'An event log is similar to the chronicle data model, and to the fact table in a star schema (Chapter 3). Event Store is a database built for this. A conventional database or a log-based message broker can do it too. The approach does not depend on one tool.',
       ],
       metrics: { events: null, views: null },
       scene: {
@@ -49,11 +51,12 @@ export default {
       tag: 'technique',
       title: 'Deriving current state from the event log',
       body: [
-        'An event log alone is not useful to show a user: shoppers expect to see their <b>current</b> cart contents, not an append-only list of every add and remove they ever did. Applications must transform the event log into read-oriented state, using logic that is <b>deterministic</b> so replaying the same log always derives the same state.',
-        'Log compaction behaves differently here than with CDC. A CDC update event carries the <b>whole new record</b>, so the latest event per key is enough — compaction can discard the rest. An event-sourcing event instead expresses a user’s <b>intent</b>, and later events generally do not override earlier ones, so you need the <b>full history</b> to reconstruct final state; compaction in the CDC sense does not apply.',
-        'To avoid reprocessing everything on every read, applications typically store <b>snapshots</b> of derived state — purely a performance optimization, since the log is assumed to be reprocessable from scratch whenever needed (true for all but the very largest systems).',
+        'Users want the current state, not the history of edits. On a shopping site they expect the current cart, not an append-only list of every add and remove. The application takes the event log (data written to the system) and turns it into state it can show (data read from the system). The transformation can be any logic, but it must be <b>deterministic</b>, so running it again on the same log produces the same state.',
+        'Log compaction is not the same as in CDC. A CDC update usually contains the <b>entire new version</b> of the record. The latest event for a primary key fully determines the current value, so older events for that key can be discarded.',
+        'An event-sourcing event is modeled higher up. It expresses the user’s <b>intent</b>, not the mechanics of the state update. Later events typically do not override earlier ones, so you need the <b>full history</b>, and CDC-style compaction does not apply.',
+        'Applications usually keep <b>snapshots</b> of the derived state so they do not reprocess the full log on every read or crash recovery. That is only a performance optimization. The intention is to keep every raw event forever and reprocess the log whenever you need to. That is reasonable for all but the very largest applications.',
       ],
-      metrics: { events: 6, views: 1 },
+      metrics: { events: 5, views: 1 },
       scene: {
         groups: { log: { x: 0, y: 1, label: 'Event log (cart)', cells: ['add:shoes', 'add:hat', 'remove:hat', 'add:bag', { t: 'add:scarf', mark: 'new' }], cw: 4, tone: 'orange' } },
         nodes: { derive: { kind: 'worker', x: 2, y: 10, label: 'Deterministic fold' }, state: { kind: 'table', x: 18, y: 10, label: 'Cart now', sub: 'shoes, bag, scarf' } },
@@ -66,9 +69,10 @@ export default {
       tag: 'technique',
       title: 'Commands vs. events',
       body: [
-        'Event sourcing sharply distinguishes a <span class="term">command</span> from an <span class="term">event</span>. A request first arrives as a command, which may still fail — e.g. a username or a theater seat is already taken. The application validates it first.',
-        'Once validation succeeds, the command becomes an <b>event</b>: durable, immutable, a fact from that point on — even a later cancellation is just another event appended afterward. A consumer of the event stream may never reject an event, because by the time it sees one, it is already an immutable, possibly-already-seen part of the log, so validation must happen <b>synchronously, before</b> an event is produced.',
-        'Alternatively, split a request into a <b>tentative reservation</b> event followed by a <b>confirmation</b> event once validated asynchronously (recall total order broadcast from Chapter 9).',
+        'Event sourcing separates a <span class="term">command</span> from an <span class="term">event</span>. A user request arrives as a command, and it may still fail. The username may be taken, or the seat may already be reserved. The application must validate the command before it accepts it.',
+        'If validation succeeds, the command becomes an <b>event</b>. From then on it is durable and immutable. It is a fact. A later cancellation is a separate event. The fact remains that the customer formerly held that seat.',
+        'A consumer must not reject an event. By the time it sees the event, the event is already in the log, and other consumers may have seen it. Validation therefore happens <b>synchronously, before</b> the event is written.',
+        'You can also split the request into two events: a <b>tentative reservation</b>, then a <b>confirmation</b> once validation has succeeded. Validation can then run asynchronously. That is the same idea as implementing linearizable storage with total order broadcast (Chapter 9).',
       ],
       scene: {
         nodes: {
@@ -86,11 +90,11 @@ export default {
       tag: 'insight',
       title: 'State is the integral; the changelog is the derivative',
       body: [
-        'Mutable state and an immutable append-only log are two sides of one coin: your current seat availability is the result of the reservations processed; your account balance is the result of credits and debits; a response-time graph aggregates every individual request.',
-        'As Pat Helland puts it, <i>“the truth is the log; the database is a cache of a subset of the log.”</i> If mathematically inclined: application state is what you get by <b>integrating</b> an event stream over time, and the changelog is what you get by <b>differentiating</b> the state by time (Figure 11-6) — though, unlike calculus, a second derivative of state is not meaningful.',
+        'Mutable state and an append-only log of immutable events are two sides of one coin. The seats available now are the result of the reservations you have processed. The account balance is the result of the credits and debits. A response-time graph is an aggregation of the individual request times. However things are done and undone, it remains true that those events occurred.',
+        'Pat Helland’s line is: the truth is the log, and the database is a cache of a subset of the log. That subset is the latest value of each record. If you want the picture in Figure 11-6: application state is what you get by <b>integrating</b> an event stream over time, and a change stream is what you get by <b>differentiating</b> the state by time. The analogy has limits. A second derivative of state does not seem meaningful.',
       ],
       callout: { kind: 'insight', text: 'If you store the changelog durably, that alone makes the state reproducible — consider the log the system of record and derive everything else from it.' },
-      metrics: { events: 10, views: 2 },
+      metrics: { events: 5, views: 1 },
       scene: {
         groups: { diff: { x: 0, y: 2, label: 'Changelog (differentiate state)', cells: ['+1', '-1', '+1', '+1', '-1'], cw: 2.4, tone: 'orange' } },
         nodes: { bal: { kind: 'chart', x: 0, y: 10, label: 'Account balance', sub: 'integral over time' } },
@@ -102,9 +106,10 @@ export default {
       tag: 'case',
       title: 'Immutability is old: the accountant’s ledger',
       body: [
-        'Accountants have used append-only ledgers for centuries: every transaction is recorded; the balance sheet and P&L are <b>derived</b> by adding them up. A mistake is never erased — a compensating transaction is added instead, and the original wrong entry stays forever for audit purposes. Any already-published figures get corrected in the next period. This is entirely normal accounting practice.',
-        'The same benefit applies beyond finance: if buggy code destructively overwrites data, recovery is hard. An append-only log of immutable events makes it much easier to see what happened and to recover.',
-        'Immutable events also capture more than current state: a shopper adding then removing an item cancels out for order fulfillment, but the fact that they <b>considered</b> it is still valuable for analytics — information a database that deletes removed items would simply lose.',
+        'Accountants have kept append-only ledgers for centuries. A transaction is recorded in the ledger. Profit and loss, and the balance sheet, are <b>derived</b> by adding those transactions up.',
+        'A mistake is not erased and not edited. Another transaction is added that compensates for it, for example refunding an incorrect charge. The wrong entry stays forever, because an audit may need it. If incorrect figures were already published, the next period includes a correction. That is normal accounting.',
+        'The same helps outside finance. Buggy code that overwrites a database is hard to undo. An append-only log makes it easier to see what happened and to recover.',
+        'Immutable events also keep more than the current state. A shopper who adds an item and then removes it cancels out for fulfillment, but the log still shows they considered it. A database that deletes the cart row loses that.',
       ],
       scene: {
         groups: { ledger: { x: 0, y: 2, label: 'Ledger', cells: ['+100', '-40', { t: '-999 (mistake)', tone: 'red' }, { t: '+999 (correction)', tone: 'green' }, '-20'], cw: 5.5, tone: 'orange' } },
@@ -117,11 +122,11 @@ export default {
       tag: 'technique',
       title: 'Deriving several views from one log (CQRS)',
       body: [
-        'Separating the immutable event log from mutable, read-oriented state lets you derive <b>several different</b> representations from the same log, just like several consumers of one stream. Adding a feature that needs data shaped differently means building a new read view from the log and running it alongside existing ones — often easier than migrating an existing schema. Retire the old view by simply shutting it down.',
-        'This idea is called <span class="term">command query responsibility segregation (CQRS)</span>: writing and reading no longer need the same data form, so debates about normalization vs. denormalization matter less — it’s fine to denormalize a read view, because the translation process keeps it up to date.',
-        'Twitter’s home-timeline cache (Chapter 1) is exactly this: a highly denormalized read-optimized view, kept in sync by the fan-out service whenever a tweet or follow relationship changes.',
+        'Separate the immutable event log from mutable read state, and you can derive <b>several</b> representations from the same log. That is the same idea as several consumers of one stream. A new feature that needs the data in a new shape gets its own read view, built from the log and run beside the old systems. You do not have to migrate their schema. When the old system is no longer needed, shut it down.',
+        'This is <span class="term">command query responsibility segregation (CQRS)</span>. The form you write does not have to be the form you query. It is reasonable to denormalize a read view, because the translation step keeps it up to date. Arguments about normalization matter much less once that translation exists.',
+        'Twitter’s home timelines (Chapter 1) are this kind of view. Your tweets are copied into the timelines of the people who follow you. The fan-out service keeps that duplicated state in sync when a tweet is written or a follow relationship changes.',
       ],
-      metrics: { events: 10, views: 3 },
+      metrics: { events: 5, views: 3 },
       scene: {
         nodes: { log: { kind: 'log', x: 0, y: 6, label: 'Event log' } },
         groups: { views: { x: 16, y: 0, label: 'Read views', cells: ['Timeline cache', 'Search index', 'Analytics table'], dir: 'col', tone: 'teal' } },
@@ -134,9 +139,11 @@ export default {
       tag: 'tradeoff',
       title: 'Concurrency control, and the limits of immutability',
       body: [
-        'The downside: consumers of the log are usually asynchronous, so a user may write an event, then read a derived view, and not see their own write yet (recall “reading your own writes”, Chapter 5). One fix is updating the read view <b>synchronously</b> with the append, inside one atomic transaction.',
-        'On the upside, deriving state from one log simplifies concurrency control: if an event is a self-contained description of one user action, the only required write is appending to the log — easy to make atomic — removing the need for most multi-object transactions. If the log and the state are partitioned the same way, a single-threaded consumer needs no concurrency control at all; the log itself defines the serial order (Chapter 7’s actual serial execution).',
-        'Immutability has a limit: privacy regulation or an accidental data leak can require truly deleting data, not just appending a “deleted” event. Datomic calls this <b>excision</b>, Fossil calls it <b>shunning</b> — but it is hard, since copies can live in storage engines, SSD remapped blocks, and immutable backups. Deletion is more “harder to retrieve” than “impossible to retrieve”.',
+        'The main downside of event sourcing and of CDC is that log consumers are usually asynchronous. A user can append an event, then read a derived view, and not see their own write yet (“reading your own writes”, Chapter 5). One fix is to update the read view in the same atomic transaction as the append. That means keeping the log and the view in one storage system, or using a distributed transaction across them.',
+        'Deriving state from the log also simplifies some concurrency control. Many multi-object transactions exist because one user action changes several places. Design the event as a self-contained description of that action, and the only write is one append, which is easy to make atomic.',
+        'If the log and the application state are partitioned the same way, a single-threaded consumer needs no concurrency control for writes. It processes one event at a time, and the log defines a serial order in the partition (actual serial execution, Chapter 7). An event that touches several state partitions needs more work.',
+        'Immutability still has a limit. Privacy rules may require deleting personal information after an account is closed, or a leak may need to be contained. Appending a “consider this deleted” event is not enough. You want to rewrite history so the data was never written.',
+        'Datomic calls that <b>excision</b>. The Fossil version-control system calls it <b>shunning</b>. Storage engines, filesystems, and SSDs often write a new location instead of overwriting in place, and backups are often immutable on purpose. Deletion here means “harder to retrieve,” not “impossible to retrieve.” Sometimes it is still required.',
       ],
       scene: {
         nodes: {
@@ -154,8 +161,8 @@ export default {
       tag: 'recap',
       title: 'Recap: events as the system of record',
       body: [
-        'Event sourcing stores application-level intent as an immutable, append-only log; mutable state is always derived and can be rebuilt from scratch or re-derived into several views (CQRS).',
-        'Validate commands before they become events, since events can never be rejected afterward. Immutability mirrors accounting ledgers and simplifies concurrency control, at the cost of asynchronous read-your-writes and the real difficulty of truly deleting data.',
+        'Event sourcing stores application-level intent in an immutable append-only log. Mutable state is derived from that log. You can rebuild it, or derive several read views from the same events (CQRS).',
+        'Validate a command before it becomes an event. A consumer is not allowed to reject an event later. The log is the accountant’s ledger: it simplifies concurrency, and a reader may not yet see their own write. Truly deleting data is still hard, because copies live in many places.',
       ],
       compare: {
         head: ['', 'Change data capture', 'Event sourcing'],
@@ -171,7 +178,7 @@ export default {
         answer: 0,
         explain: 'Because a CDC change event is the latest full value for a key, older ones are redundant. An event-sourcing event (e.g. “added to cart”) only makes sense alongside the events before it, so you generally need the whole history.',
       },
-      metrics: { events: 10, views: 3 },
+      metrics: { events: 5, views: 3 },
       scene: {
         nodes: { cmd: { kind: 'user', x: 0, y: 6, label: 'Command' }, log: { kind: 'log', x: 14, y: 6, label: 'Event (fact)' } },
         groups: { views: { x: 28, y: 1, label: 'Views', cells: ['Current state', 'Audit trail'], dir: 'col', tone: 'teal' } },

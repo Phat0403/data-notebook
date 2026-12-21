@@ -10,7 +10,7 @@ export default {
   chapter: 'U',
   order: 1,
   title: 'Keeping Search & Cache in Sync',
-  summary: 'A product catalogue needs a database, a search index and a cache that agree. Dual writes break; a change log fixes it.',
+  summary: 'Two price edits reach search in the wrong order. Trace the race, then use a change log to make the index converge.',
   minutes: 12,
   level: 'intermediate',
   pages: '',
@@ -88,8 +88,8 @@ export default {
       tag: 'problem',
       title: 'Problem 2: one write succeeds, the next fails',
       body: [
-        'The database write commits, then the app crashes (or the index times out) before the index write. There is no transaction spanning the database and the index — making one atomic needs distributed commit (Chapter 9’s 2PC), with all its costs.',
-        'Result: search shows the old price; the product page shows the new one.',
+        'The database commits the new price. The app crashes before sending the index update. A product page reading from the database now shows 12 while search still shows 10.',
+        'A timeout is different: the index may have applied the update even if its reply was lost. Without a shared transaction or a recovery plan, neither case repairs itself.',
       ],
       metrics: { stores: 3, agree: 'no' },
       bad: ['agree'],
@@ -104,8 +104,8 @@ export default {
       tag: 'solution',
       title: 'Make the database the only writer: change data capture',
       body: [
-        'Write <b>only</b> to the database. Capture its replication log — the same log a follower consumes in Chapter 5 — and publish each change, in commit order, to a log-based broker.',
-        'The index and cache are now <b>followers</b> that apply the changes in the same order. This is <span class="term">change data capture</span> (Chapter 11).',
+        'Write the price to the database only. <span class="term">Change data capture (CDC)</span> turns committed changes into events, often by reading the replication log.',
+        'Route every change for a product to the same log partition in commit order. Search and cache workers each follow that partition. Updates to unrelated products do not need one global order.',
       ],
       changes: ['- Dual writes from the app', '+ CDC from the DB log', '+ Partitioned log (e.g. Kafka)', '+ Index & cache consumers'],
       metrics: { stores: 3, agree: 'eventually' },
@@ -126,8 +126,9 @@ export default {
       tag: 'insight',
       title: 'Why the race disappears',
       body: [
-        'Both admins’ writes go only to the database, which decides an order (A then B). The log records that order; every consumer applies it identically. Index and cache converge to 12.',
-        'If a consumer crashes, it restarts from its last <span class="term">consumer offset</span> and re-applies — so updates should be <b>idempotent</b> (setting price=12 twice is harmless).',
+        'The database commits 10 and then 12. If both consumers apply this product’s events in order, each ends at 12 once it catches up.',
+        'A crash can replay events from the last saved <span class="term">offset</span>. Setting the price to 12 twice is <b>idempotent</b>. But replaying 10 after 12 could briefly move the price backwards.',
+        'To reject stale or repeated updates, store the last applied position with the product and update both atomically. An increment needs this protection even for immediate retries.',
       ],
       metrics: { stores: 3, agree: 'yes (after lag)' },
       good: ['agree'],
@@ -169,8 +170,8 @@ export default {
       tag: 'tradeoff',
       title: 'What you gave up',
       body: [
-        'The index and cache are now <b>asynchronously</b> updated: a shopper may search a second after a price change and see the old price — the same replication-lag anomalies as Chapter 5. If an admin must see their own edit, route their reads to the database (read-your-writes).',
-        'You also run a broker and consumers. In exchange you get one ordering, crash recovery by replay, and new views for free.',
+        'Search can still show an old price while its consumer catches up. To confirm an edit immediately, read the product from the primary database, not a lagging index.',
+        'The new design needs a broker, consumer monitoring and enough retained history for recovery. In return, adding a new view no longer requires changing every writer.',
       ],
       metrics: { stores: 4, agree: 'eventually' },
       scene: {
@@ -195,7 +196,7 @@ export default {
       compare: {
         head: ['', 'Dual writes', 'CDC + log'],
         rows: [
-          ['Ordering', 'Each store may differ', 'One order, from the DB'],
+          ['Ordering', 'Each store may differ', 'One order per product'],
           ['Partial failure', 'Stores silently diverge', 'Consumer resumes from offset'],
           ['New view', 'Change app code + backfill', 'Add a consumer, replay'],
           ['Freshness', 'Synchronous-ish', 'Asynchronous (lag)'],

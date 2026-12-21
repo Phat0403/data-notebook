@@ -21,7 +21,7 @@ export default {
   covers: ['Synchronous vs. asynchronous replication', 'Setting up new followers'],
   legend: ['write', 'repl', 'read'],
   metrics: [
-    { id: 'copies', label: 'Guaranteed up-to-date copies', icon: 'Copy' },
+    { id: 'copies', label: 'Minimum copies at success', icon: 'Copy' },
     { id: 'waits', label: 'Leader waits for', icon: 'Hourglass' },
   ],
   goals: [
@@ -37,11 +37,11 @@ export default {
       tag: 'setup',
       title: 'Replication: a copy of the same data on several machines',
       body: [
-        '<span class="term">Replication</span> keeps a copy of the same data on several machines connected by a network. The book gives three reasons: keep data <b>geographically close</b> to users (latency), keep working when parts fail (<b>availability</b>), and add machines that serve reads (<b>read throughput</b>).',
-        'In this chapter every machine holds the <i>whole</i> dataset; splitting it up is Chapter 6. If the data never changed, replication would be trivial — copy it once. <b>All of the difficulty is in handling changes.</b>',
-        'Three algorithms cover almost all distributed databases: <b>single-leader</b>, <b>multi-leader</b> and <b>leaderless</b>.',
+        'A user in Europe saves a new profile picture. A friend in Asia opens the profile. Can a nearby server serve the picture without a round trip to Europe? What if the European server just failed?',
+        '<span class="term">Replication</span> keeps copies of the same data on several machines. Nearby copies can shorten reads, share the load and keep serving traffic during an outage. But the new picture must reach those copies.',
+        'Here each machine holds the whole dataset. <b>Partitioning</b> splits it into pieces; each piece can itself be replicated.',
       ],
-      callout: { kind: 'book', text: 'The principles have barely changed since they were studied in the 1970s, because the basic constraints of networks are the same.' },
+      callout: { kind: 'insight', text: 'Who accepts changes? One leader, several leaders, or any replica without a designated leader. Start with one.' },
       metrics: { copies: null, waits: null },
       scene: {
         zones: [
@@ -66,9 +66,9 @@ export default {
       tag: 'technique',
       title: 'Writes go to the leader; followers copy its changes',
       body: [
-        'Each copy is a <span class="term">replica</span>. With <span class="term">leader-based replication</span> (also called active/passive or master–slave) one replica is the <span class="term">leader</span> (master, primary). Clients must send every write to it, and it writes the data to its local storage first.',
-        'The other replicas are <span class="term">followers</span> (read replicas, slaves, hot standbys). The leader sends each change to them as a <span class="term">replication log</span> or change stream, and each follower applies the writes <b>in the same order</b> as the leader.',
-        'Reads can go to the leader or to any follower. Followers are read-only for clients. This is the book’s Figure 5-1: user 1234 changes a profile picture while user 2345 views it from a follower.',
+        'User 1234 changes the picture URL. Only one copy of the profile, the <span class="term">leader</span> or primary, accepts the client’s write. It stores the change locally.',
+        'The leader sends an ordered stream of changes, the <span class="term">replication log</span>, to the other copies. These <span class="term">followers</span> replay the log in order. User 2345 can read the profile from a follower but cannot update it there.',
+        'Each copy is a <b>replica</b>. With partitioning, the rule is one leader <i>per partition</i>. Different machines can lead different partitions without ever accepting independent writes to the same profile.',
       ],
       metrics: { copies: null, waits: null },
       scene: {
@@ -89,10 +89,10 @@ export default {
       tag: 'insight',
       title: 'Same log, same order, same data',
       body: [
-        'Followers stay identical to the leader because they replay <b>one ordered stream</b> of changes. A follower that is behind is simply at an earlier position in the same log.',
-        'This design is built into PostgreSQL (since 9.0), MySQL, Oracle Data Guard and SQL Server AlwaysOn; into MongoDB, RethinkDB and Espresso; and even into message brokers such as Kafka and RabbitMQ’s highly available queues. Replicated block devices such as DRBD are similar.',
+        'Followers match the leader because they replay <b>one ordered stream</b> of changes. A follower that is behind is simply at an earlier position in that same log.',
+        'Follower 2 has applied only entries #1 and #2. It can still return the row deleted at #3. Replaying #3 and #4 in order brings it to the same state as follower 1, assuming the changes have the same effect on both.',
       ],
-      metrics: { copies: 2, waits: 'nobody (default async)' },
+      metrics: { copies: null, waits: null },
       scene: {
         nodes: {
           leader: { ...leader, x: 0, y: 6 },
@@ -111,32 +111,31 @@ export default {
       tag: 'technique',
       title: 'Figure 5-2: one synchronous and one asynchronous follower',
       body: [
-        'With <span class="term">synchronous replication</span> the leader waits until the follower confirms it received the write, then reports success to the user and makes the write visible. Follower 1 below is synchronous.',
-        'With <span class="term">asynchronous replication</span> the leader sends the change and does not wait. Follower 2 is asynchronous — and it applies the change much later.',
-        'Replication is usually fast (under a second), but there is <b>no upper bound</b>: a follower can fall minutes behind while recovering from a failure, when the system is near capacity, or when the network has problems.',
+        'Trace the two “ok” messages. The leader waits for follower 1 before telling the user the save succeeded. That makes follower 1 <span class="term">synchronous</span>. Follower 2 is <span class="term">asynchronous</span>: its delay does not hold up the reply.',
+        'Check what “ok” means. Receiving a log entry, saving it to durable storage and applying it so queries can see it are different milestones. Here the leader and its synchronous follower both save the entry durably before success.',
+        'That protects the write against losing one machine. It does <b>not</b> mean either follower is ready to show the new picture. A slow network or a backlog can delay replay indefinitely.',
       ],
       metrics: { copies: 2, waits: 'Follower 1' },
       good: ['copies'],
       scene: {
         timeline: tl([U1, L, F1, F2], [
           { msg: 'update picture', lane: 'u', to: 'L', t: 0.3, t2: 1.7 },
-          { bar: 'waiting for ok', lane: 'L', t: 2.8, t2: 8.2, tone: 'amber' },
+          { bar: 'waiting for ok', lane: 'L', t: 2.8, t2: 6.6, tone: 'amber' },
           { msg: '', lane: 'L', to: 'f1', t: 2.8, t2: 4.2 },
           { msg: 'ok', lane: 'f1', to: 'L', t: 5.2, t2: 6.6, tone: 'green' },
           { msg: 'ok', lane: 'L', to: 'u', t: 8.4, t2: 9.8, tone: 'green' },
           { msg: '', lane: 'L', to: 'f2', t: 2.8, t2: 13.4, tone: 'gray' },
-          { note: 'applied much later', lane: 'f2', t: 12.6 },
+          { note: 'arrives much later', lane: 'f2', t: 13.4 },
         ], { span: [0, 14], w: 48 }),
       },
     },
     {
       short: 'Sync stalls',
       tag: 'tradeoff',
-      title: 'A synchronous follower that stops answering stops every write',
+      title: 'A required acknowledgement can hold up every write',
       body: [
-        'The upside of synchronous replication: the follower is guaranteed to hold an up-to-date copy, so if the leader suddenly fails the data still exists.',
-        'The downside: if the synchronous follower does not respond — crashed, network fault, any reason — <b>the write cannot be processed</b>. The leader must block all writes until that replica is back.',
-        'So making <i>every</i> follower synchronous is impractical: any single node outage would bring the whole system to a halt.',
+        'Follower 1 crashes. The leader may have saved both requests locally, but it cannot confirm either while the policy specifically requires follower 1. Clients may wait or time out.',
+        'Requiring <i>every</i> follower to acknowledge a write makes any one outage enough to block write confirmations. Reads may still work.',
       ],
       metrics: { copies: 2, waits: 'Follower 1 (down)' },
       bad: ['waits'],
@@ -154,10 +153,10 @@ export default {
     {
       short: 'Semi-sync',
       tag: 'solution',
-      title: 'Semi-synchronous: exactly one follower is synchronous',
+      title: 'Semi-synchronous here: wait for one follower, not all',
       body: [
-        'In practice, “synchronous replication” usually means <b>one</b> follower is synchronous and the others are asynchronous. If the synchronous follower becomes unavailable or slow, an asynchronous one is promoted to synchronous.',
-        'That guarantees an up-to-date copy on at least two nodes — the leader and one follower. This configuration is called <span class="term">semi-synchronous</span>.',
+        'Instead of requiring follower 1 forever, the leader can switch to follower 2. In this <span class="term">semi-synchronous</span> setup it waits for one follower while the others copy asynchronously.',
+        'The switch may take time. Before confirming a new write, the leader must wait for the replacement to store the log through that write. Otherwise a success could mean only one durable copy.',
       ],
       changes: ['~ follower 1 is down', '~ follower 2 is made synchronous'],
       metrics: { copies: 2, waits: 'Follower 2' },
@@ -171,7 +170,7 @@ export default {
         },
         links: { a: { from: 'leader', to: 'f1', broken: true }, b: { from: 'leader', to: 'f2', label: 'wait for ok', heads: 'both' }, c: { from: 'leader', to: 'f3', dash: true } },
         flows: [{ link: 'b', kind: 'repl', rate: 1, bounce: true }, { link: 'c', kind: 'repl', rate: 0.6 }],
-        notes: [{ x: 24, y: 5, w: 12, text: 'Leader + 1 follower always hold the latest write.', tone: 'green' }],
+        notes: [{ x: 24, y: 5, w: 12, text: 'Leader + 1 follower hold the latest write.', tone: 'green' }],
       },
     },
     {
@@ -179,9 +178,9 @@ export default {
       tag: 'tradeoff',
       title: 'Fully asynchronous: fast, but a confirmed write can vanish',
       body: [
-        'Leader-based replication is often configured to be <b>completely asynchronous</b>. If the leader then fails and cannot be recovered, any writes not yet replicated are lost — a write is <b>not guaranteed to be durable even after it was confirmed</b> to the client.',
-        'The upside: the leader keeps processing writes even if all its followers have fallen behind.',
-        'Weaker durability sounds bad, but asynchronous replication is almost unavoidable with many followers or geographically distributed ones.',
+        'Leader-based replication is often configured to be <b>completely asynchronous</b>. If the leader then fails and cannot be recovered, writes that have not yet reached a follower are lost. A write is <b>not guaranteed to be durable even after the client was told it succeeded</b>.',
+        'The advantage: the leader can keep processing writes even when every follower has fallen behind.',
+        'A distant synchronous follower adds a network round trip to every confirmation. One compromise is to wait for a nearby copy and replicate to other regions asynchronously. Losing the whole local region can then lose recent writes.',
       ],
       metrics: { copies: 1, waits: 'nobody' },
       bad: ['copies'],
@@ -190,8 +189,8 @@ export default {
           { msg: 'update', lane: 'u', to: 'L', t: 0.4, t2: 1.6 },
           { msg: 'ok', lane: 'L', to: 'u', t: 2, t2: 3.2, tone: 'green' },
           { op: 'leader dies', lane: 'L', t: 5, tone: 'red' },
-          { msg: '', lane: 'L', to: 'f1', t: 5.4, t2: 7, lost: true },
-          { msg: '', lane: 'L', to: 'f2', t: 5.4, t2: 8, lost: true },
+          { msg: '', lane: 'L', to: 'f1', t: 3.4, t2: 4.8, lost: true },
+          { msg: '', lane: 'L', to: 'f2', t: 3.4, t2: 4.9, lost: true },
           { note: 'write never arrives', lane: 'f2', t: 7 },
           { mark: 'confirmed write lost', t: 8.6, tone: 'red' },
         ]),
@@ -202,9 +201,9 @@ export default {
       tag: 'problem',
       title: 'Adding a follower: copying files is not enough',
       body: [
-        'You add followers to increase the number of replicas or to replace failed nodes. How does the new one get an accurate copy?',
-        'Plain file copying does not work: clients keep writing, so a file copy sees <b>different parts of the database at different points in time</b>, and the result may make no sense.',
-        'Locking the database makes the files consistent, but makes it unavailable for writes — against the goal of high availability.',
+        'You add a follower to get more replicas, or to replace a failed node. The new node needs an accurate copy of the leader’s data.',
+        'Suppose a transfer moves $50 from A to B. A file copy reads A before the debit and B after the credit. Both files are readable, yet the copy contains $50 that never existed. It combines two different points in the database’s history.',
+        'Locking the database makes the files consistent, but then writes stop. That fights the goal of high availability. A new follower can usually be set up without that downtime.',
       ],
       metrics: { copies: null, waits: null },
       scene: {
@@ -213,7 +212,7 @@ export default {
           nf: { kind: 'db', x: 30, y: 6, label: 'New follower', tone: 'gray', tags: [{ text: 'inconsistent copy', tone: 'red' }] },
         },
         groups: {
-          files: { x: 7, y: 5, label: 'Data files during cp', cells: [{ t: 'file 1 @ 10:00', mark: 'ghost' }, { t: 'file 2 @ 10:03' }, { t: 'file 3 @ 10:07', tone: 'red' }] },
+          files: { x: 7, y: 5, label: 'Data files during cp', cells: [{ t: 'file 1, early', mark: 'ghost' }, { t: 'file 2, later' }, { t: 'file 3, later still', tone: 'red' }] },
         },
         links: { cp: { from: 'files.2', to: 'nf', label: 'cp' } },
         flows: [{ link: 'cp', kind: 'slow', rate: 0.6 }],
@@ -224,19 +223,19 @@ export default {
       tag: 'solution',
       title: 'Step 1–2: copy a consistent snapshot tied to a log position',
       body: [
-        '1. Take a <b>consistent snapshot</b> of the leader’s database at some point in time — ideally without locking the whole database. Most databases can do this because backups need it; sometimes third-party tools such as innobackupex for MySQL are needed.',
-        '2. Copy the snapshot to the new follower.',
-        'The snapshot must be associated with an exact position in the leader’s replication log: PostgreSQL calls it the <span class="term">log sequence number</span>, MySQL calls it the <b>binlog coordinates</b>.',
+        '1. Use the database’s backup mechanism to capture a <b>consistent snapshot</b>: every table reflects the same point in the history, even if copying the files takes hours.',
+        '2. Copy that snapshot to the new follower.',
+        'The snapshot must be tied to an exact position in the leader’s replication log. PostgreSQL calls that position the <span class="term">log sequence number</span>. MySQL calls it the <b>binlog coordinates</b>.',
       ],
       metrics: { copies: null, waits: null },
       scene: {
         nodes: {
           leader: { ...leader, x: 0, y: 4 },
-          snap: { kind: 'disk', x: 16, y: 13, label: 'Snapshot', sub: 'at LSN 1042' },
-          nf: { kind: 'db', x: 32, y: 13, label: 'New follower', tone: 'gray', tags: [{ text: 'state = LSN 1042', tone: 'blue' }] },
+          snap: { kind: 'disk', x: 16, y: 13, label: 'Snapshot', sub: 'at log position S' },
+          nf: { kind: 'db', x: 32, y: 13, label: 'New follower', tone: 'gray', tags: [{ text: 'state = position S', tone: 'blue' }] },
         },
         groups: {
-          log: { x: 6, y: 3, label: 'Leader log', cells: ['1040', '1041', { t: '1042', mark: 'hit' }, '1043', '1044', { t: '1045', mark: 'new' }] },
+          log: { x: 6, y: 3, label: 'Leader log', cells: ['before', { t: 'S', mark: 'hit' }, 'after', { t: 'later', mark: 'new' }] },
         },
         links: { s: { from: 'leader', to: 'snap' }, c: { from: 'snap', to: 'nf', label: 'copy' } },
         flows: [{ link: 'c', kind: 'repl', rate: 0.8 }],
@@ -248,8 +247,8 @@ export default {
       title: 'Step 3–4: request the backlog, then follow live',
       body: [
         '3. The follower connects to the leader and requests <b>every change since the snapshot’s log position</b>.',
-        '4. Once it has processed that backlog it has <span class="term">caught up</span>, and it continues to process changes as they happen — with no downtime for the leader.',
-        'In some systems this is fully automated; in others it is an arcane multi-step workflow run by an administrator.',
+        '4. Keep replaying until the follower has <span class="term">caught up</span> with the moving end of the log. If the leader adds 100 entries per second and the follower applies 130, the backlog shrinks by only 30 per second. At 100 or less it never drains under that load.',
+        'Keep the log after S available while the snapshot travels. If the leader deletes S+1 before the follower fetches it, starting at S+2 silently skips a change. Recover the missing history or take a fresh snapshot.',
       ],
       metrics: { copies: null, waits: null },
       scene: {
@@ -258,9 +257,9 @@ export default {
           nf: { kind: 'db', x: 32, y: 13, label: 'New follower', tags: [{ text: 'caught up', tone: 'green' }] },
         },
         groups: {
-          log: { x: 6, y: 3, label: 'Leader log', cells: ['1040', '1041', { t: '1042', mark: 'ghost' }, { t: '1043', tone: 'green' }, { t: '1044', tone: 'green' }, { t: '1045', tone: 'green' }] },
+          log: { x: 6, y: 3, label: 'Leader log', cells: [{ t: 'S', mark: 'ghost' }, { t: 'S+1', tone: 'green' }, { t: 'S+2', tone: 'green' }, { t: 'live', tone: 'green' }] },
         },
-        links: { b: { from: 'log.4', to: 'nf', label: 'backlog 1043+' } },
+        links: { b: { from: 'log.3', to: 'nf', label: 'backlog after S' } },
         flows: [{ link: 'b', kind: 'repl', rate: 1.4 }],
       },
     },
@@ -269,16 +268,16 @@ export default {
       tag: 'recap',
       title: 'Recap: how long does the leader wait?',
       body: [
-        'Single-leader replication: all writes go through the leader, which streams an ordered log to followers. The key setting is what the leader waits for before confirming a write.',
-        'New followers start from a snapshot tied to an exact log position, then catch up from the log.',
+        'Single-leader replication sends every write through one leader. The leader streams an ordered log, and followers apply it in that order. What the leader waits for, before it confirms the write, decides whether a confirmed write can still be lost.',
+        'A new follower starts from a consistent snapshot tied to an exact log position, then asks for every change after that position.',
       ],
       compare: {
         head: ['', 'Synchronous (all)', 'Semi-synchronous', 'Asynchronous'],
         rows: [
           ['Leader waits for', 'Every follower', 'One follower', 'Nobody'],
-          ['Copies with the latest write', 'All', 'At least 2', '1 (the leader)'],
-          ['One follower fails', 'All writes stop', 'Promote another sync follower', 'No effect on writes'],
-          ['Leader dies for good', 'No loss', 'No loss', 'Unreplicated writes lost'],
+          ['Minimum durable copies at success', 'All', '2', '1 (the leader)'],
+          ['One follower fails', 'Confirmations stop', 'If required, wait for a replacement', 'No wait for that follower'],
+          ['Leader alone is lost', 'All followers have confirmed writes', 'Recover from the acknowledging copy', 'Unreplicated writes lost'],
         ],
       },
       quiz: {

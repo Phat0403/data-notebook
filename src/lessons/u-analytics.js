@@ -12,8 +12,8 @@ export default {
   legend: ['event', 'write', 'read'],
   metrics: [
     { id: 'events', label: 'Events / day', icon: 'Activity' },
-    { id: 'fresh', label: 'Freshness', icon: 'Timer' },
-    { id: 'scan', label: 'Bytes scanned', icon: 'HardDrive' },
+    { id: 'fresh', label: 'Refresh target', icon: 'Timer' },
+    { id: 'scan', label: 'Columns read', icon: 'HardDrive' },
   ],
   goals: [
     { text: 'Keep analytics off the OLTP database (Ch 3)', step: 1 },
@@ -28,10 +28,10 @@ export default {
       tag: 'case',
       title: 'Don’t run analytics on the shop database',
       body: [
-        'The product team asks: “page views per country per hour, last 90 days”. Running that scan on the <span class="term">OLTP</span> database would hurt checkout latency.',
-        'Chapter 3: analytic queries scan many rows but few columns — a different access pattern that deserves its own store, a <b>data warehouse</b>.',
+        'Suppose a shop records <b>2 billion page views per day</b>. Which countries viewed a specific URL each hour over the last 90 days? That question can touch 180 billion rows.',
+        'Checkout is an <span class="term">online transaction processing (OLTP)</span> workload: many short reads and writes. A long scan competes for the same resources. Send historical data to a separate <b>data warehouse</b> for analysis.',
       ],
-      metrics: { events: '2 B', fresh: '—', scan: 'all 100+ cols' },
+      metrics: { events: '2 B', fresh: '—', scan: 'all 100 cols' },
       scene: {
         nodes: {
           shop: { kind: 'app', x: 0, y: 6, label: 'Shop' },
@@ -65,8 +65,8 @@ export default {
       tag: 'technique',
       title: 'One partitioned log for every consumer',
       body: [
-        'Web servers append events to a <b>partitioned log</b> (Chapter 11), partitioned by user id so one user’s events stay in order.',
-        'Each consumer tracks its own offset. The batch loader, the real-time counter and a fraud detector all read the same events independently — and any of them can be replayed.',
+        'Web servers append events to a <b>partitioned log</b>. Send each user’s events to one partition. That preserves the order in which they enter the log, not necessarily the order in which the clicks happened.',
+        'The batch loader, live counter and fraud detector each track an <span class="term">offset</span> (a position) per partition. A slow loader can catch up independently, as long as the log still retains the events.',
       ],
       changes: ['+ Event log, 12 partitions', '+ Independent consumers'],
       metrics: { events: '2 B', fresh: '—', scan: '—' },
@@ -108,8 +108,8 @@ export default {
       tag: 'solution',
       title: 'Store the facts column by column',
       body: [
-        'The fact table has 100+ columns, but a typical query touches 3. In <span class="term">column-oriented storage</span> each column is its own file, so the query reads only <code>country</code>, <code>ts</code>, <code>url</code>.',
-        'Columns compress very well — <code>country</code> has ~200 distinct values, perfect for bitmap + run-length encoding — and sorting by <code>(date, country)</code> makes the common filter a range scan.',
+        'Filter by <code>url</code> and the last 90 days, then group by <code>country</code> and the hour of <code>ts</code>. Only three of our 100 columns contribute to this query.',
+        'In <span class="term">column-oriented storage</span> the values of each column sit together. Skip the other 97 columns. Sorting rows by date helps skip older data, and repeated country codes compress well.',
       ],
       metrics: { events: '2 B', fresh: '~24 h', scan: '3 of 100 columns' },
       good: ['scan'],
@@ -119,7 +119,7 @@ export default {
           c2: { x: 5, y: 0, dir: 'col', label: 'ts', cells: ['09:01', '09:03', '09:07', '09:02', '09:05', '09:04'], tone: 'green' },
           c3: { x: 10, y: 0, dir: 'col', label: 'url', cells: ['/a', '/b', '/a', '/c', '/a', '/b'], tone: 'green' },
           c4: { x: 15, y: 0, dir: 'col', label: 'referrer', cells: ['…', '…', '…', '…', '…', '…'].map((t) => ({ t, mark: 'ghost' })) },
-          c5: { x: 19, y: 0, dir: 'col', label: '+97 more', cells: ['…', '…', '…', '…', '…', '…'].map((t) => ({ t, mark: 'ghost' })) },
+          c5: { x: 19, y: 0, dir: 'col', label: '+96 more', cells: ['…', '…', '…', '…', '…', '…'].map((t) => ({ t, mark: 'ghost' })) },
         },
         notes: [{ x: 26, y: 1, w: 10, text: 'country run-length: DE×3, FR×2, VN×1', tone: 'amber' }],
       },
@@ -129,8 +129,9 @@ export default {
       tag: 'technique',
       title: 'Real-time counts with windows',
       body: [
-        'For a live dashboard, a stream processor (Chapter 11) counts views per country in <b>1-minute tumbling windows</b>, keyed by <b>event time</b> — when the click happened — not when it arrived.',
-        'Mobile clients buffer events offline, so some arrive late. The processor emits a window after a watermark and either drops stragglers or publishes a correction.',
+        'Count events in non-overlapping one-minute intervals (<b>tumbling windows</b>). A click at 09:00:30 belongs to the 09:00 window even if it arrives at 09:07. That is <b>event time</b>, not processing time.',
+        'Suppose the dashboard refreshes provisional counts every five seconds. A <span class="term">watermark</span> estimates when a window is ready to close. It cannot prove that every offline phone has reported.',
+        'For a late click, either update the original window and publish a correction or discard it and track the drop rate.',
       ],
       metrics: { events: '2 B', fresh: '~5 s', scan: '—' },
       good: ['fresh'],
@@ -155,8 +156,8 @@ export default {
       tag: 'tradeoff',
       title: 'Batch and stream from the same log',
       body: [
-        'The stream gives fast, approximate numbers; the nightly batch gives complete, corrected ones and can be rerun from raw events. Both derive from the same immutable log, so they can be reconciled.',
-        'Many teams now run one stream job and replay the log for backfills, instead of maintaining two codebases.',
+        'The stream gives a quick estimate. The nightly job recomputes totals from events available at its cutoff. A phone still offline at midnight can make both totals incomplete.',
+        'For a fair comparison, use the same input offsets, event-time windows and deduplication rules. Reprocess affected dates when late data arrives. If the log retains enough history, replaying one stream job is another option.',
       ],
       metrics: { events: '2 B', fresh: '5 s + 24 h', scan: '3 cols' },
       scene: {
@@ -176,7 +177,7 @@ export default {
       short: 'Recap',
       tag: 'recap',
       title: 'Recap: the analytics pipeline',
-      body: ['Separate analytics from OLTP, put an immutable log at the centre, and derive both fresh and complete views from it.'],
+      body: ['Separate analytics from OLTP, put an immutable log at the centre, and derive live and historical views with explicit cutoffs.'],
       compare: {
         head: ['Stage', 'Choice', 'From'],
         rows: [
@@ -188,7 +189,7 @@ export default {
         ],
       },
       quiz: {
-        q: 'Why does column-oriented storage make “views per country per hour” fast?',
+        q: 'Why does column-oriented storage make “views of a given URL per country per hour” fast?',
         options: ['It keeps every row in memory', 'The query reads only the few columns it needs, which compress well', 'It uses a B-tree on every column'],
         answer: 1,
         explain: 'Analytic queries touch few columns over many rows. Storing each column separately avoids reading the other ~97 columns, and low-cardinality columns compress dramatically.',

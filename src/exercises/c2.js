@@ -31,7 +31,7 @@ export default {
       level: 'beginner',
       sections: ['The birth of NoSQL'],
       title: 'Why did NoSQL happen?',
-      prompt: '<b>NoSQL</b> started as a Twitter hashtag for a 2009 meetup on open source, distributed, non-relational databases. Which of these does the book list as forces driving people to NoSQL databases?',
+      prompt: 'The <b>NoSQL</b> label spread through a 2009 meetup on open source, distributed, non-relational databases. Which pressures helped drive adoption?',
       options: [
         'A need for greater scalability than relational databases easily give: very large datasets or very high write throughput.',
         'A widespread preference for free and open source software over commercial database products.',
@@ -60,16 +60,15 @@ export default {
         'Pick the option that fits each situation.',
       ],
       pairs: [
-        ['Your database has no JSON support, and you must find every user who ever worked at Microsoft.', 'Separate tables'],
-        ['You use PostgreSQL. You want each user’s positions inside their own row, and you still want to query and index values inside them.', 'Structured/XML datatype'],
+        ['Your database supports only flat rows and has no JSON or XML functions. You must query past employers in SQL.', 'Separate tables'],
+        ['You want positions inside each user row, with native database support for queries and indexes on nested fields.', 'Structured value (e.g. JSON)'],
         ['You want the whole list in one column of the user’s row. Your database has no XML or JSON datatype, and only the application ever looks inside the list.', 'JSON text column'],
         ['You want the classic pre-SQL:1999 normalised schema, with <code>user_id</code> as a foreign key in each child table.', 'Separate tables'],
       ],
       hint: 'Ask whether the database must be able to see inside the multi-valued data.',
       explain: [
-        'Separate tables work everywhere and the database can query them, but loading one profile then takes several queries or a messy multi-way join. That translation work is part of the <b>impedance mismatch</b> between objects and tables.',
-        'Structured datatypes and XML data (supported to varying degrees by Oracle, IBM DB2, MS SQL Server and PostgreSQL, plus PostgreSQL’s JSON extensions) keep the multi-valued data in one row and still allow querying and indexing inside it.',
-        'A plain text column is the simplest option, but you typically <b>cannot query</b> values inside it with the database. Use it only if the app interprets the data itself.',
+        'A child table makes employer searches straightforward, but readers must assemble a profile from rows. This is one part of the <b>impedance mismatch</b> between objects and tables.',
+        'Native structured types can support field queries and indexes. Encoding the same structure as text does not provide those features on a system with no parser.',
       ],
       ref: { lesson: 'c2-relational-document', step: 8 },
     },
@@ -91,8 +90,8 @@ export default {
       answers: [0, 1, 2, 4, 5],
       hint: 'One option describes a cost of IDs, not a benefit.',
       explain: [
-        'Storing an ID instead of text is a question of <b>duplication</b>. The meaningful text lives in one place, and everything else refers to it by an ID that never needs to change, even if a city is renamed. Removing such duplication is the idea behind <b>normalisation</b>.',
-        'The price is the option that is false: showing “Greater Seattle Area” now means resolving the ID, through a join in the database or a follow-up query in the app. Normalising needs <b>many-to-one</b> relationships (many people live in one region), and those fit badly into document databases, where joins are often weak or absent.',
+        'A stable region ID can survive a rename. Storing the current name once on the region record avoids conflicting copies across profiles. That is an example of <b>normalisation</b>. Translations and geographic search also need the corresponding data in the region list.',
+        'Many profiles point to one region. Displaying its name still requires a lookup: a database join, a batched request or a cache lookup. An ID alone does not provide the text.',
       ],
       ref: { lesson: 'c2-relationships-history', step: 1 },
     },
@@ -104,7 +103,7 @@ export default {
       title: 'The recommendation with an old photo',
       prompt: [
         'Your résumé site lets one user write a recommendation that appears on another user’s profile, with the author’s name and photo. Profiles are stored as documents. To avoid joins, the team <b>copied</b> the author’s name and photo URL into each recommendation inside the recipient’s document.',
-        'Priya has written 300 recommendations. Today she uploads a new photo to her own profile. What do visitors see on the 300 profiles that show her recommendations?',
+        'Priya has written 300 recommendations. Her new photo has a new URL. The old URL still serves the old photo, and no job refreshes the copies. What do visitors see on those 300 profiles?',
       ],
       options: [
         'Her new photo. The database notices that the copies came from her profile and updates them.',
@@ -133,8 +132,9 @@ export default {
         ['A record can have several parents, and links work like pointers stored on disk.', 'Network (CODASYL)'],
         ['Several different access paths can lead to the same record, and the programmer has to keep track of all of them.', 'Network (CODASYL)'],
         ['A query optimizer decides join order and which indexes to use.', 'Relational'],
-        ['You can insert a row into any table without worrying about foreign-key links to and from other tables.', 'Relational'],
+        ['An insert need not wire up access paths. A declared foreign-key constraint can still reject an unknown parent ID.', 'Relational'],
       ],
+      hint: 'Separate how records are connected from who chooses the route to them.',
       explain: [
         'IMS’s tree is very like a JSON document. It handled one-to-many well, but developers had to duplicate data or resolve references by hand for many-to-many.',
         'CODASYL generalised the tree so that one record (say, the “Greater Seattle Area” region) could have many parents. Programmers had to keep the access paths in their heads, and committee members compared this to navigating an n-dimensional data space.',
@@ -154,7 +154,7 @@ export default {
       ],
       options: [
         'Both must rewrite their existing queries so that they go through the new path or index.',
-        'Team A must change the access paths and rewrite a lot of hand-written query code. Team B changes no queries: the optimizer uses the new index automatically.',
+        'Team A must program the navigation and may need a new path. Team B can write the new query without naming the index or rewriting existing queries.',
         'Team A only adds an index. Team B must rewrite every query to name the new index.',
         'Neither team can do it without migrating to a document database.',
       ],
@@ -162,7 +162,7 @@ export default {
       hint: 'Who chooses the access path in each model: the developer or the database?',
       explain: [
         'With the hierarchical and network models, if you had no path to the data you wanted, you were in a difficult situation. You could change the access paths, but then you had to rewrite a lot of hand-written query code.',
-        'In a relational database you just declare a new index, and queries automatically use whichever indexes suit them best. You don’t change the queries. The key insight: build a query optimizer once, and every application on the database benefits.',
+        'The SQL optimizer considers the new index but might still choose a scan. Creating an index changes the available plans, not what rows a query requests.',
       ],
       ref: { lesson: 'c2-relationships-history', step: 6 },
     },
@@ -175,15 +175,15 @@ export default {
       prompt: 'For each workload, pick the data model the book says fits most naturally: <b>document</b> (a self-contained tree, usually loaded whole), <b>relational</b> (many-to-one and many-to-many data joined in many ways) or <b>graph</b> (anything may be related to anything).',
       pairs: [
         ['A résumé page that always loads one person’s jobs, education and contact details together.', 'Document'],
-        ['An analytics app that records which events occurred at which time. Events never refer to each other.', 'Document'],
+        ['An analytics archive retrieves whole, self-contained event payloads with different nested fields for each source.', 'Document'],
         ['Invoices that refer to customers and products, reported on by customer, by product and by month.', 'Relational'],
         ['A social network: people, check-ins, events and comments, with queries like “friends of friends who attended this event”.', 'Graph'],
         ['Places nested city → region → country → continent, with different levels per country, queried “everything inside Europe”.', 'Graph'],
       ],
       hint: 'How tree-shaped is the data, and how many-to-many are the links?',
       explain: [
-        'If data is document-like (a tree of one-to-many, loaded whole), the document model wins. Shredding it into many tables gives cumbersome schemas and complicated code.',
-        'With many-to-one and many-to-many relationships, relational joins are acceptable, and the document model becomes awkward: denormalising pushes consistency work into the app, and joins emulated in the app are usually slower.',
+        'A document keeps a self-contained tree together. Independent events with varying shapes can also fit, though rows may work equally well for uniform event data.',
+        'Invoices need several views of the same customer and product relationships. Keys and joins make those views straightforward. Copying current names into every invoice shifts the cost to updates. A name frozen at the time of sale is a different fact and can belong on the invoice.',
         'For highly interconnected data, and for structures with varying granularity like Figure 2-5’s locations, graph models are the most natural.',
       ],
       ref: { lesson: 'c2-relationships-history', step: 8 },
@@ -194,12 +194,12 @@ export default {
       level: 'advanced',
       sections: ['Relational vs. document databases today'],
       title: 'Where the document model really hurts',
-      prompt: 'Which of these are real limitations of document databases, according to the book?',
+      prompt: 'Profiles contain arrays of jobs with no job IDs. The store has no joins and rewrites each growing document as a whole. Which limitations follow in this setup?',
       options: [
-        'You can’t refer directly to a nested item. You have to say something like “the second item in the list of positions for user 251”.',
+        'A link to “the second job for user 251” may silently change its target when the list is reordered.',
         'Join support is often weak, so many-to-one references end up resolved by extra queries in application code.',
         'They can’t represent one-to-many relationships, so a résumé needs several collections.',
-        'Updating a document usually rewrites the whole document, so writes that grow documents are costly.',
+        'Appending a job can copy all the existing jobs as well as the new one.',
         'For many-to-one links they use a fundamentally different mechanism from relational foreign keys, so a document reference can’t be resolved at read time.',
       ],
       answers: [0, 1, 3],
@@ -207,7 +207,7 @@ export default {
       explain: [
         'One-to-many is where documents <b>shine</b>: a résumé’s positions nest inside the profile, giving locality and one-query reads.',
         'For many-to-one and many-to-many, the two models are not fundamentally different. A <b>foreign key</b> and a <b>document reference</b> are both unique IDs resolved at read time, by a join or a follow-up query.',
-        'The real costs are: no direct reference to nested items (fine while documents aren’t deeply nested), weak joins, and whole-document rewrites on update.',
+        'Stable job IDs would fix the fragile positional link. Support for joins and the cost of updates depend on the engine, not on JSON syntax.',
       ],
       ref: { lesson: 'c2-relationships-history', step: 8 },
     },
@@ -217,18 +217,18 @@ export default {
       level: 'intermediate',
       sections: ['Relational vs. document databases today'],
       title: 'Schema-on-read or schema-on-write?',
-      prompt: '<b>Schema-on-write</b> means the database enforces an explicit schema on every write, the traditional relational way. <b>Schema-on-read</b> means the structure is implicit and only interpreted by the code that reads the data. (Calling this “schemaless” is misleading.) Which approach does each item show, or suit best?',
+      prompt: 'Classify the particular fields described, not the entire database. With <b>schema-on-write</b>, the database checks declared rules as data is written. With <b>schema-on-read</b>, readers interpret fields whose shape the database has not enforced. Which approach does each example use?',
       pairs: [
         ['App code: <code>if (user.name &amp;&amp; !user.first_name) user.first_name = user.name.split(" ")[0]</code>', 'Schema-on-read'],
         ['<code>ALTER TABLE users ADD COLUMN first_name text; UPDATE users SET first_name = split_part(name, \' \', 1);</code>', 'Schema-on-write'],
-        ['You store events whose format is set by an external partner, who may change it at any time.', 'Schema-on-read'],
-        ['You have dozens of object types, and a table for each one would be impractical.', 'Schema-on-read'],
-        ['Every record has the same structure, and you want the database to document and guarantee it.', 'Schema-on-write'],
+        ['You keep partner events unchanged. A report decides how to interpret each version of the payload when it opens it.', 'Schema-on-read'],
+        ['An archive stores dozens of object types. Each viewer checks the object’s fields before displaying it.', 'Schema-on-read'],
+        ['A document validator rejects an invoice without a numeric total before storing it.', 'Schema-on-write'],
       ],
       hint: 'The split mirrors dynamic vs. static type-checking in programming languages.',
       explain: [
         'Schema-on-read helps with <b>heterogeneous</b> data: many types, or a structure dictated by an external system you don’t control. When all records share one structure, an enforced schema is a useful way to document and guarantee it.',
-        'Schema changes have a reputation for being slow, but most databases run <code>ALTER TABLE</code> in a few milliseconds. MySQL is the exception: it copies the entire table, which can mean minutes or hours of downtime on a large table.',
+        'Adding a column and filling old rows are separate operations. The first may be metadata-only; the second touches every affected row. The SQL example declares a type, not a requirement that every name be supplied. In real profiles the first word is not always the given name.',
       ],
       ref: { lesson: 'c2-schema-locality', step: 2 },
     },
@@ -239,7 +239,7 @@ export default {
       sections: ['Relational vs. document databases today'],
       title: 'The cost of a document that keeps growing',
       prompt: [
-        'A blog post is stored as one document. It starts at <b>20 KB</b>. Each comment is appended inside the document and adds exactly <b>1 KB</b>. As the book describes, an update that changes the document’s size rewrites the <b>whole document</b>.',
+        'A blog post starts at <b>20 KB</b>. Each comment adds exactly <b>1 KB</b>. Assume this engine rewrites the <b>whole document</b> on each append. Ignore indexes, logs and metadata.',
         'The post receives <b>100 comments</b>, one at a time. How many kilobytes does the database write in total for those 100 updates? (Count each rewrite at the document’s new size.)',
       ],
       answer: 7050,
@@ -247,7 +247,7 @@ export default {
       hint: 'The first rewrite is 21 KB and the last is 120 KB. Add them all up.',
       explain: [
         'Rewrite k writes 20 + k KB. The sum from k = 1 to 100 is 100 × 20 + (1 + 2 + … + 100) = 2,000 + 5,050 = <b>7,050 KB</b>. Storing each comment as its own row or document would write about 100 KB.',
-        'Locality only pays off if you usually need large parts of the document together. The database typically loads the whole document even for a small read and rewrites it on update, so the book advises keeping documents small and avoiding writes that grow them.',
+        'You wrote 100 KB of new comments, but this layout recopies old data on every append. Storing comments separately reduces that cost at the price of another lookup when a page needs them.',
       ],
       ref: { lesson: 'c2-schema-locality', step: 4 },
     },
@@ -335,7 +335,7 @@ export default {
       answer: 2,
       hint: 'Pure: use only the input you were given, and no side effects.',
       explain: [
-        'Pure functions use only the data passed to them. They cannot run extra database queries and must not have side effects. That restriction lets the database run them anywhere, in any order, and <b>re-run them on failure</b>. If a map task that writes an audit row or increments a counter is re-run, it writes twice.',
+        'Pure functions use only their inputs and have no external side effects. A retried map task could write an audit record or increment a counter twice. A database lookup might also see a different version on retry.',
         'Within those rules map and reduce are still powerful: they can parse strings, call library functions and do calculations. A usability problem is that you must write two carefully coordinated functions, which is why MongoDB 2.2 added the declarative <b>aggregation pipeline</b>.',
       ],
       ref: { lesson: 'c2-declarative-queries', step: 6 },
@@ -346,7 +346,7 @@ export default {
       level: 'advanced',
       sections: ['Property graphs'],
       title: 'Isn’t a graph database just CODASYL again?',
-      prompt: 'In the <b>property graph</b> model, each vertex and each edge has a unique ID and a set of properties, and each edge has a label and links a tail vertex to a head vertex. A reviewer says: “This is the 1970s network model with a new name.” Which statements correctly describe how graph databases differ from CODASYL?',
+      prompt: 'A reviewer says a <b>property graph</b> is just the 1970s network model with a new name. In the flexible graph model described here, without extra application constraints, which differences from CODASYL matter?',
       options: [
         'Any vertex can have an edge to any other vertex. No schema restricts which kinds of record can be linked.',
         'You can look up a vertex directly by its unique ID or through an index on a property, without following an access path.',
@@ -358,7 +358,7 @@ export default {
       hint: 'One option claims graph databases copied CODASYL’s behaviour.',
       explain: [
         'CODASYL had a schema that said which record type could be nested inside which. Records could only be reached by following an access path. Children were an <b>ordered set</b> that the database had to maintain, and queries were imperative and broke easily when the schema changed.',
-        'Graph databases drop all four restrictions, though most also support imperative traversal if you want it. Queries still traverse edges at read time. That is exactly what Cypher’s <code>*</code> describes.',
+        'The graph model allows direct vertex lookup and declarative traversal. A stored edge does not answer a path query by itself. Cypher’s <code>:WITHIN*0..</code> asks for zero or more steps over that relationship.',
       ],
       ref: { lesson: 'c2-property-graphs', step: 8 },
     },
@@ -393,8 +393,8 @@ RETURN person.name`,
       sections: ['The Cypher query language'],
       title: 'Zero hops matter',
       prompt: [
-        'Use the same edge table, plus one new person: <b>Sam</b>, with edges <code>Sam -BORN_IN-&gt; United States</code> and <code>Sam -LIVES_IN-&gt; Europe</code>. For Sam only the country and continent are known. That is the book’s point about <i>varying granularity</i>.',
-        'The book’s Example 2-4 (people who emigrated from the US to Europe) uses <code>:WITHIN*0..</code>. A colleague changes it to <code>:WITHIN*1..</code>, “one or more times”. Which names does the edited query return?',
+        'Every place in the table has the label <code>Location</code> and every vertex has its displayed name. Add <b>Sam</b> with edges <code>Sam -BORN_IN-&gt; United States</code> and <code>Sam -LIVES_IN-&gt; Europe</code>. Only the country and continent are known.',
+        'The query for people born in the US and living in Europe uses <code>:WITHIN*0..</code>. A colleague changes both paths to <code>:WITHIN*1..</code>, “one or more times”. Which names does the edited query return?',
       ],
       data: fig25,
       code: `MATCH
@@ -429,13 +429,14 @@ RETURN person.name`,
       SELECT edges.tail_vertex FROM edges
         JOIN in_europe ON edges.head_vertex = in_europe.vertex_id
         WHERE edges.label = 'within'
-  ), ...`,
+  )
+SELECT vertex_id FROM in_europe;`,
       answer: 8,
       unit: 'vertices',
       hint: 'Start with Europe itself, then keep adding the tail of every within edge that points into the set.',
       explain: [
         'Base case: {Europe}. Then the UNION keeps adding tails of incoming within edges: United Kingdom and France, then England and Burgundy, then London and Côte-d’Or, and finally Beaune. That gives Europe, United Kingdom, England, London, France, Burgundy, Côte-d’Or, Beaune: <b>8</b>. People are not added, because their edges are labelled born_in and lives_in.',
-        'You can’t know in advance how many joins a path needs, and that is why plain SQL needs <code>WITH RECURSIVE</code>. The full SQL query takes 29 lines, against 4 in Cypher.',
+        'A fixed join chain would cap the depth. Here <code>UNION</code> keeps only distinct vertex IDs, so an additional route to the same location would not add a second copy.',
       ],
       ref: { lesson: 'c2-property-graphs', step: 7 },
     },
@@ -468,7 +469,8 @@ RETURN person.name`,
       title: 'Read a SPARQL query',
       prompt: 'The same Figure 2-5 data is now stored as RDF triples, with predicates <code>:bornIn</code>, <code>:livesIn</code>, <code>:within</code> and <code>:name</code>. Every vertex has a <code>:name</code> triple with the name shown in the table. In SPARQL, variables start with <code>?</code>, <code>/</code> chains predicates into a path, and <code>:within*</code> follows <code>:within</code> zero or more times. Which person names does this query return?',
       data: fig25,
-      code: `SELECT ?personName WHERE {
+      code: `PREFIX : <urn:example:>
+SELECT ?personName WHERE {
   ?person :name ?personName.
   ?person :bornIn  / :within* / :name "France".
   ?person :livesIn / :within* / :name "United Kingdom".
@@ -555,20 +557,238 @@ RETURN person.name`,
       ],
       hint: 'Separate the self-contained tree (a recipe) from the shared entities that many recipes point at.',
       model: [
-        '<b>Recipes as documents.</b> A recipe with its steps and ingredient lines is a self-contained one-to-many tree that is always loaded whole. Storing it as one document gives locality: one read per page view at 6,000 reads/s, with no multi-table join. Keep documents small: store reviews or comments that grow without limit elsewhere, because growing a document rewrites it.',
-        '<b>Ingredients normalised by ID.</b> 400,000 × 12 = 4.8 million ingredient lines point at only 1,500 ingredients. That is many-to-one. Each line stores <code>ingredient_id</code>, and names and their 5 translations live once in an ingredients table. Corrections become one write instead of millions, with no risk of inconsistent copies. The page resolves the names at read time with a join or a cached lookup.',
-        '<b>Allergy safety as a graph query.</b> Person -ALLERGIC_TO→ allergen ←CONTAINS- ingredient ←USES- recipe is many-to-many. With fixed depth, SQL joins work. If allergens form a hierarchy (for example “tree nuts” within “nuts”), the depth varies, so use a graph model, where Cypher’s <code>*0..</code> expresses it, or a recursive CTE in SQL. The book notes that new features like allergies can be added to a graph without redesigning a schema.',
+        '<b>Recipe pages.</b> Store the steps and ingredient lines together as a bounded JSON value. One lookup fetches that tree, not the translated ingredient names. At 6,000 reads/s, measure the cost of those lookups too. Keep unbounded reviews separate to avoid repeatedly growing the recipe.',
+        '<b>Ingredients normalised by ID.</b> The 400,000 × 12 = 4.8 million lines point to only 1,500 ingredients. Store quantity and <code>ingredient_id</code> on each line, and one name per ingredient and language in a shared table. A correction changes one translation rather than every recipe using it. Join or batch the lookups for a page; refresh any cached labels after corrections.',
+        '<b>Find conflicts, then exclude them.</b> Join person → allergen ← ingredient ← recipe on IDs to get recipes with a known conflict. Exclude a recipe if <b>any</b> line matches, not just when every line matches. Keep unverified imports out of recommendations: missing links do not prove safety. Fixed-depth joins suffice here; use recursive SQL or a variable-length graph path for nested allergen groups.',
         '<b>Schemas.</b> Use schema-on-write for core recipes and ingredients, which all share one structure the database should guarantee. Use schema-on-read for raw partner imports, because an external system dictates their format. Normalise them into the core shape when you ingest them.',
-        '<b>Trade-offs.</b> One hybrid database (for example PostgreSQL with JSON columns) keeps joins and documents together. Polyglot persistence (a document store, a relational store and a graph database) fits each part better but costs more to operate and keep in sync. Either way the application resolves references by ID at read time.',
+        '<b>Trade-offs.</b> A single database with JSON columns and joins can serve both page reads and conflict checks. To look up recipes by ingredient, index the ingredient IDs or maintain a recipe–ingredient table in the same transaction. A separate graph store offers other traversal options but introduces a risk that the conflict check sees stale links.',
       ],
       rubric: [
         'Stores each recipe as a self-contained document (or JSON column) and justifies it by whole-page reads and locality.',
         'Normalises ingredients by ID, citing many-to-one (about 4.8 M lines → 1,500 ingredients) and the rename/translation cost of duplicated text.',
-        'Treats the allergy-safety feature as a many-to-many traversal, and says when variable depth calls for a graph query or a recursive CTE.',
+        'Traces the many-to-many conflict path, excludes any recipe with a match, and distinguishes unknown ingredients from verified data.',
         'Uses schema-on-read for partner imports and an enforced schema for core data, with a reason for each.',
         'Names the hybrid vs. polyglot trade-off and keeps growing data out of the recipe document.',
       ],
       ref: { lesson: 'c2-relationships-history', step: 8 },
+    },
+    {
+      id: 'ticket-join-inflation',
+      type: 'choice',
+      level: 'intermediate',
+      sections: ['The object-relational mismatch'],
+      title: 'Why does the support dashboard report six hours?',
+      prompt: [
+        'Ticket 42 has exactly two work entries, both for one hour, and three tags. Each entry and tag has its own unique ID. The query reports six hours instead of two.',
+        'The dashboard needs one row per ticket with total hours and all tag names. Which fix also works when several entries have the same duration?',
+      ],
+      code: `SELECT t.id, SUM(w.hours), array_agg(g.name)
+FROM tickets t
+JOIN work_entries w ON w.ticket_id = t.id
+JOIN tags g ON g.ticket_id = t.id
+WHERE t.id = 42
+GROUP BY t.id;`,
+      options: [
+        'Replace SUM(w.hours) with SUM(DISTINCT w.hours).',
+        'Use LEFT JOIN for both child tables and keep the same aggregates.',
+        'Aggregate hours and tag names separately by ticket_id, then join each summary to the ticket.',
+        'Add DISTINCT immediately after SELECT to remove duplicate result rows.',
+      ],
+      answer: 2,
+      hint: 'Write down the pairs of work-entry ID and tag ID that reach SUM.',
+      explain: [
+        'Each work entry joins to three tags, so six pairs reach the aggregates. Grouping each child table first gives one hours total and one tag list per ticket. Joining those results does not multiply either list.',
+        'DISTINCT on hours would count the two legitimate one-hour entries only once. DISTINCT on the final result runs after the damage, and outer joins still produce every matching pair.',
+      ],
+      ref: { lesson: 'c2-relational-document', step: 7 },
+    },
+    {
+      id: 'device-loan-directions',
+      type: 'match',
+      level: 'beginner',
+      sections: ['Many-to-one and many-to-many relationships'],
+      title: 'Which way does the loan relationship run?',
+      prompt: 'A lab records one loan per checkout. Each loan names exactly one engineer and one device. An engineer can borrow many devices. Over time, many engineers can borrow the same device, but it can be on loan to at most one engineer at a time. Classify each relationship <b>from left to right</b> by what the rules allow.',
+      pairs: [
+        ['Loan → engineer who checked out the device', 'Many-to-one'],
+        ['Engineer → loans in that engineer’s history', 'One-to-many'],
+        ['Engineer → devices borrowed over the entire history', 'Many-to-many'],
+        ['Device → loans recorded for that device over time', 'One-to-many'],
+        ['Device currently on loan → current borrower', 'Many-to-one'],
+      ],
+      hint: 'For each row, ask whether a single item on either side can have several partners. Notice the time window.',
+      explain: [
+        'A loan links one engineer and one device, but either can appear on many loans. Looking through those loans across time gives a many-to-many relationship between engineers and devices.',
+        'A current checkout is different: several devices can be with one engineer, but no checked-out device can be with two engineers at once. Reversing the arrow or ignoring the time window changes the answer.',
+      ],
+      ref: { lesson: 'c2-relationships-history', step: 3 },
+    },
+    {
+      id: 'webhook-validation-boundary',
+      type: 'multi',
+      level: 'intermediate',
+      sections: ['Relational vs. document databases today'],
+      title: 'The webhook was accepted. Is the amount valid?',
+      prompt: [
+        'A table requires a unique non-null event ID and a non-null payload of native JSON type. There are no other checks. All three payloads below are valid JSON and have new IDs.',
+        'The billing reader accepts only a numeric <code>cents</code> field. It sends missing or nonnumeric values to review without converting them. Which statements are true?',
+      ],
+      data: {
+        head: ['Event ID', 'Payload'],
+        rows: [['A', '{"cents": 850}'], ['B', '{"cents": "850"}'], ['C', '{"amount": 850}']],
+      },
+      options: [
+        'The database can accept all three events.',
+        'The JSON type alone forces cents to have the same type in every payload.',
+        'The billing reader accepts A and sends B and C to review.',
+        'An exact replay of A as a new insert with the same event ID violates the uniqueness rule.',
+        'Because the reader checks cents, the database must also reject C before storing it.',
+      ],
+      answers: [0, 2, 3],
+      hint: 'Separate the rules the table checks from the assumptions made by the billing reader.',
+      explain: [
+        'The database checks JSON syntax and the declared ID and nullability rules. None of those rules specifies a field named cents. A repeated ID fails even if its payload is unchanged.',
+        'The billing reader enforces a different contract: a JSON string is not a number, and amount is not cents. One table can enforce some structure on write and leave other structure to readers.',
+      ],
+      ref: { lesson: 'c2-schema-locality', step: 1 },
+    },
+    {
+      id: 'catalogue-projection-bytes',
+      type: 'number',
+      level: 'intermediate',
+      sections: ['Relational vs. document databases today'],
+      title: 'The response got smaller. Did the disk read less?',
+      prompt: [
+        'A catalogue search returns 40 different products. Plan A fetches each entire 64 KiB document from storage and returns only its title and price. Plan B reads exactly five 8 KiB index pages containing all required fields and never fetches a document.',
+        'Assume a cold cache, no compression, no other reads and no page reuse. The client receives the same result in both plans. How many <b>KiB of storage reads</b> does Plan B save per search?',
+      ],
+      answer: 2520,
+      unit: 'KiB',
+      hint: 'Count the storage units each plan actually touches. Leave the size of the HTTP response out of it.',
+      explain: [
+        'Plan A reads 40 × 64 = 2,560 KiB. The covering index in Plan B supplies both fields in 5 × 8 = 40 KiB. The saving is 2,560 − 40 = <b>2,520 KiB</b>.',
+        'A projection limits returned fields, not necessarily bytes read from storage. The saving comes from skipping the full documents, not from shortening a response that was already small.',
+      ],
+      ref: { lesson: 'c2-schema-locality', step: 4 },
+    },
+    {
+      id: 'uneven-reducer-batches',
+      type: 'choice',
+      level: 'advanced',
+      sections: ['MapReduce querying'],
+      title: 'The latency average changes when the job is split',
+      prompt: 'A report needs the arithmetic mean of all request latencies for one endpoint. One worker sees 10 ms and 20 ms. Another sees 90 ms. Every request is counted exactly once, and all arithmetic is exact. The framework can merge partial results in any grouping. Which strategy remains correct for any nonempty batch sizes?',
+      options: [
+        'Emit (sum, count), add corresponding fields at every merge and divide once at the end.',
+        'Emit a mean from each worker and take the arithmetic mean of those means.',
+        'Add worker means and divide by the total number of requests.',
+        'Add worker sums and divide by the number of workers.',
+      ],
+      answer: 0,
+      hint: 'Compare the weight of the 90 ms request in a single pass with its weight after a split.',
+      explain: [
+        'Merge (30, 2) and (90, 1) to get (120, 3). The final mean is <b>40 ms</b>. Addition preserves both totals through any grouping.',
+        'Averaging 15 and 90 gives 52.5 ms because it weights the two workers equally, not the three requests. A pure reducer can still be wrong if its partial results lose information.',
+      ],
+      ref: { lesson: 'c2-declarative-queries', step: 6 },
+    },
+    {
+      id: 'duplicate-incident-paths',
+      type: 'choice',
+      level: 'advanced',
+      sections: ['Property graphs', 'The Cypher query language'],
+      title: 'Why did the outage page list Checkout three times?',
+      prompt: [
+        'Each service has a unique ID. S1 and S2 are different services, both named Checkout. There is one database vertex D. The table lists every directed DEPENDS_ON edge, with no duplicates.',
+        'The query below returns three rows named Checkout. The pager needs one entry per affected service, even if two services share a display name. Which replacement for RETURN fixes it?',
+      ],
+      data: {
+        head: ['Tail', 'Head'],
+        rows: [['S1', 'D'], ['S1', 'Cache'], ['Cache', 'D'], ['S2', 'D']],
+      },
+      code: `MATCH (s:Service)-[:DEPENDS_ON*1..]->(d:Database {id: 'D'})
+WHERE s.id IN ['S1', 'S2']
+RETURN s.name`,
+      options: [
+        'RETURN DISTINCT s.name',
+        'RETURN s.id, s.name',
+        'RETURN DISTINCT d.id, s.name',
+        'RETURN DISTINCT s.id, s.name',
+      ],
+      answer: 3,
+      hint: 'Write down the starting service ID for each matching path before projecting any names.',
+      explain: [
+        'S1 reaches D directly and through Cache. S2 reaches D directly. The path matches therefore start at S1, S1 and S2. DISTINCT on service ID and name collapses the two S1 rows but keeps S2.',
+        'Returning the ID without DISTINCT still gives three rows. Deduplicating by name alone, even with the constant database ID, merges two real services into one.',
+      ],
+      ref: { lesson: 'c2-property-graphs', step: 6 },
+    },
+    {
+      id: 'rdf-text-dead-end',
+      type: 'multi',
+      level: 'intermediate',
+      sections: ['Triple-stores and SPARQL'],
+      title: 'A depot disappears from a region report',
+      prompt: 'Two importers represent depots differently. The first table column below contains subjects, and quoted objects are text literals. All other terms are identifiers in the same namespace. There are no other triples or inference rules. Which statements about the query are correct?',
+      data: {
+        head: ['Subject', 'Predicate', 'Object'],
+        rows: [
+          [':east', ':locatedIn', ':port'],
+          [':west', ':locatedIn', '"Port"'],
+          [':port', ':name', '"Port"'],
+          [':port', ':within', ':coast'],
+          [':coast', ':name', '"Coast"'],
+        ],
+      },
+      code: `PREFIX : <urn:depots:>
+SELECT ?depot WHERE {
+  ?depot :locatedIn / :within* / :name "Coast" .
+}`,
+      options: [
+        'Both depots match because the text "Port" equals the name of :port.',
+        'Only :east matches in the supplied data.',
+        'Replacing the object "Port" on the :west triple with :port makes both match.',
+        'Removing the final / :name while retaining "Coast" as the target still matches :east.',
+      ],
+      answers: [1, 2],
+      hint: 'For each depot, identify the exact object reached after the first step. Which triples can start there?',
+      explain: [
+        'East reaches :port, then :coast, then the literal "Coast". West reaches the literal "Port". No triple starts at that literal, and the query never looks up a vertex by matching its display name.',
+        'Linking West to :port repairs the path. The final :name step matters independently: :coast is an identifier, not the string "Coast". Zero WITHIN hops do not make either required step optional.',
+      ],
+      ref: { lesson: 'c2-triples-datalog', step: 4 },
+    },
+    {
+      id: 'nested-team-approvers',
+      type: 'design',
+      level: 'advanced',
+      sections: ['The foundation: Datalog', 'Graph queries in SQL'],
+      title: 'Find every approver without paging anyone twice',
+      prompt: [
+        'A release tool records <code>member(person, team)</code> and <code>child(team, parent)</code>. A person can join several teams, and a team can have several parents. A release for a team notifies its direct members and everyone in its descendant teams, once per person ID. There is no depth limit. Bad imports can introduce cycles.',
+        'For a release by <b>platform</b>, design reusable Datalog rules or a recursive SQL query. Show the direction of traversal, the starting facts, how to terminate on cycles, and exactly which person IDs the example notifies. Explain how to avoid merging two users with the same display name.',
+      ],
+      code: `member(p1, platform).  member(p2, web).
+member(p2, mobile).    member(p3, tools).
+member(p4, company).
+child(web, platform).  child(mobile, platform).
+child(tools, web).     child(web, tools).
+child(platform, company).`,
+      hint: 'Trace direct members separately from inherited members. Decide what counts as a new result if the same team is reached twice.',
+      model: [
+        '<b>Use sets of ID pairs.</b> Define <code>approver(P, T) :- member(P, T).</code> and <code>approver(P, T) :- child(C, T), approver(P, C).</code> Query <code>approver(P, platform)</code>. The first rule includes direct members without requiring a child edge.',
+        '<b>Follow the right direction.</b> Membership propagates from child C to parent T. Equivalently, start at platform and look for child edges whose second argument is the current team. Do not descend from platform to its parent company.',
+        '<b>Stop on repeated facts.</b> Only add a previously unseen (person ID, team ID) pair. The finite set of people and teams bounds the possible pairs, even when web and tools point to each other. Stop when a round adds nothing. In SQL, use UNION on team IDs in the recursive step, without a changing depth column, then join members and select distinct person IDs.',
+        '<b>Notify after collecting the set.</b> p1 qualifies directly, p2 through web and mobile, and p3 through tools and web. p4 only belongs to the parent company. The result is <b>{p1, p2, p3}</b>. Look up names after deduplication so namesakes remain separate.',
+      ],
+      rubric: [
+        'Includes direct members even if the target team has no children.',
+        'Gives a recursive rule or join with the child and parent arguments in the correct positions.',
+        'Uses a finite set of IDs or ID pairs and explains why the web–tools cycle stops adding results.',
+        'Derives p1, p2 and p3, excludes p4 and explains both paths to p2.',
+        'Deduplicates by person ID before notification, not by path or display name.',
+      ],
+      ref: { lesson: 'c2-triples-datalog', step: 7 },
     },
   ],
 };

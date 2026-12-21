@@ -13,7 +13,7 @@ export default {
   goals: [
     { text: 'Why plain MapReduce struggles with iterative graph algorithms', step: 1 },
     { text: 'Pregel / bulk synchronous parallel: vertices send messages along edges', step: 2 },
-    { text: 'Fault tolerance via checkpointing per iteration', step: 3 },
+    { text: 'Recovering from a periodic graph checkpoint', step: 3 },
     { text: 'Parallel execution and why cross-machine chatter dominates graph cost', step: 4 },
     { text: 'High-level APIs: declarative joins, query optimizers, vectorized execution', step: 6 },
   ],
@@ -23,8 +23,10 @@ export default {
       tag: 'problem',
       title: 'MapReduce does one pass; graphs need many',
       body: [
-        'Algorithms like <span class="term">PageRank</span> (estimating a web page’s importance from what links to it) or a <span class="term">transitive closure</span> (repeatedly follow edges, e.g. “which locations are within North America”) work by propagating information one edge at a time, repeating until no more edges to follow or some metric converges.',
-        'Plain MapReduce only makes one pass over its input. The naive fix — an external scheduler re-runs the whole batch job per iteration, checking after each round whether to stop — works, but is wasteful: every iteration re-reads the entire graph and produces an entirely new output, even if only a sliver of it actually changed.',
+        'A links to B, B links to C, and C links back to A. Which pages can you reach from A? Follow one hop at a time and stop when a round discovers no new pages. Waiting until there are no edges left would never work on this cycle.',
+        'Finding every reachable pair is called <span class="term">transitive closure</span>. Other algorithms stop when a score stabilizes. For example, <span class="term">PageRank</span> repeatedly updates a page’s importance using scores from pages that link to it.',
+        'You can store the vertices and edges as files in HDFS. Plain MapReduce cannot express “repeat until done”, because it makes a single pass. The usual workaround is an external scheduler: run one batch step, check the stop condition, and if the algorithm is not finished, run another round.',
+        'That works, and it is inefficient. MapReduce does not know the algorithm is iterative, so every round reads the entire graph and writes a completely new output, even when only a small part of the graph changed.',
       ],
       scene: {
         nodes: {
@@ -33,7 +35,7 @@ export default {
         },
         links: { a: { from: 'sched', to: 'j', label: 'repeat' } },
         flows: [{ link: 'a', kind: 'event', rate: 1 }],
-        notes: [{ x: 0, y: 18, w: 34, text: 'Each round rereads everything, even if only a few edges changed since last time.' }],
+        notes: [{ x: 0, y: 18, w: 34, text: 'Each round rereads the whole graph, even if only a few edges changed.' }],
       },
     },
     {
@@ -41,9 +43,9 @@ export default {
       tag: 'solution',
       title: 'Pregel: vertices send messages, one round at a time',
       body: [
-        'The <span class="term">bulk synchronous parallel (BSP)</span> model — popularized by Google’s Pregel paper, implemented in Apache Giraph, Spark GraphX, Flink Gelly — treats each graph vertex like a mapper that “sends a message” to another vertex, typically along an edge.',
-        'Each iteration calls a function once per vertex with all messages sent to it in the previous round — much like a reduce call. Unlike MapReduce, a vertex keeps its own state <b>in memory across iterations</b>, so the function only processes new incoming messages; vertices with nothing to do this round do no work at all.',
-        'It resembles the actor model (vertex = actor), except vertex state and messages are made durable and fault-tolerant, and communication proceeds in strict rounds: every message sent in iteration N is guaranteed delivered in iteration N+1 — actors give no such timing guarantee.',
+        'In Pregel’s <span class="term">bulk synchronous parallel (BSP)</span> model, a round is a <b>superstep</b>. Each active vertex reads messages from the preceding round, updates its own state and may send messages to other vertex IDs.',
+        'For reachability, A sends a message in round 1. B first sees it in round 2 and forwards it. C cannot see it until round 3, even if B and C run on the same machine. The barrier between rounds makes the result independent of which worker ran first.',
+        'A vertex retains its state between rounds. It can vote to halt and wake up on a new message. An active vertex can still run with an empty inbox. The computation ends when all vertices are inactive and no messages remain.',
       ],
       scene: {
         nodes: {
@@ -53,6 +55,7 @@ export default {
         },
         links: { a: { from: 'v1', to: 'v2', label: 'msg' }, b: { from: 'v2', to: 'v3', label: 'msg' }, c: { from: 'v3', to: 'v1', label: 'msg', curve: 0.2 } },
         flows: [{ link: 'a', kind: 'event', rate: 1 }, { link: 'b', kind: 'event', rate: 1 }, { link: 'c', kind: 'event', rate: 1 }],
+        notes: [{ x: 0, y: 16, w: 32, text: 'Messages sent this round are delivered together in the next round.' }],
       },
     },
     {
@@ -60,13 +63,15 @@ export default {
       tag: 'technique',
       title: 'Fault tolerance: checkpoint, then roll back or recover',
       body: [
-        'Because vertices communicate only by message, not direct queries, Pregel batches messages and cuts down on waiting — the only wait point is between iterations, since every message of a round must finish copying over the network before the next round starts. Messages are guaranteed processed exactly once at their destination, even though the underlying network can drop, duplicate or delay them.',
-        'Fault tolerance comes from periodically <span class="term">checkpointing</span> every vertex’s full state to durable storage at the end of a round. On failure, the simplest recovery rolls the whole computation back to the last checkpoint; if the algorithm is deterministic and messages were logged, only the lost partition needs recomputing — the same idea as dataflow-engine recovery.',
+        'Workers can batch messages by destination. Before advancing, they wait at a <b>barrier</b> for all workers to finish and for messages to be ready. A single slow worker can hold up an entire round.',
+        'The algorithm sees each message once in the next round. That does not mean the network delivered a packet exactly once, or that vertex code never runs twice.',
+        'A periodic <span class="term">checkpoint</span> saves a consistent round boundary, including vertex state and the messages needed to resume. If the last checkpoint followed round 8 and a worker fails in round 11, restore the graph and replay from round 9.',
+        'Selective recovery can avoid replaying healthy partitions if computation is deterministic and the messages needed to rebuild the lost partition were logged.',
       ],
       scene: {
         nodes: {
           it1: { kind: 'graph', x: 0, y: 0, label: 'Iteration N' },
-          ck: { kind: 'disk', x: 14, y: 0, label: 'Checkpoint', sub: 'durable' },
+          ck: { kind: 'disk', x: 14, y: 0, label: 'Checkpoint', sub: 'full vertex state' },
           it2: { kind: 'graph', x: 28, y: 0, label: 'Iteration N+1', state: 'down' },
         },
         links: { a: { from: 'it1', to: 'ck' }, b: { from: 'ck', to: 'it2', dash: true, label: 'restore on failure' } },
@@ -76,20 +81,24 @@ export default {
     {
       short: 'Parallel exec',
       tag: 'tradeoff',
-      title: 'Parallel execution: partitioning hurts graphs the most',
+      title: 'When does communication outweigh parallelism?',
       body: [
-        'A vertex just sends to a vertex ID — the framework decides which machine runs it and routes messages. “Think like a vertex” lets the framework partition arbitrarily, but finding a partitioning that co-locates chatty vertices is hard; in practice, graphs are usually just hash-partitioned by vertex ID, ignoring the graph’s actual structure.',
-        'The result: heavy cross-machine messaging, and intermediate message volume that can exceed the original graph’s size — this overhead is why, if a graph fits in memory on one machine, a single-threaded algorithm often beats a distributed one. If it fits only on one machine’s disks, single-machine tools like <b>GraphChi</b> are a good option; a truly too-big-for-one-machine graph still needs something like Pregel, and efficient parallel graph algorithms remain an active research area.',
+        'A vertex sends to a vertex ID. It does not know which machine runs the target. The framework decides which vertex runs where, and it routes the messages.',
+        'The programming model looks at one vertex at a time. That is called “think like a vertex”, and it means the framework may partition the graph any way it likes.',
+        'The ideal partition would put vertices that talk a lot on the same machine. Finding that partition is hard. In practice the graph is often just partitioned by a hash of the vertex ID, with no attempt to group related vertices.',
+        'Suppose each of 1 million edges carries one 20-byte message per round and 80% cross machines. That is 16 MB of network payload per round, or 800 MB in 50 rounds, before protocol overhead. More workers help only if the saved computation outweighs communication and barrier costs.',
+        'For that reason, if the graph fits in memory on one computer, a single-machine algorithm — even a single-threaded one — will quite likely beat a distributed batch job. If it is bigger than memory but fits on one machine’s disks, a single-machine framework such as <b>GraphChi</b> is a viable option.',
+        'If it does not fit on one machine, a distributed approach such as Pregel is unavoidable. Efficient parallel graph algorithms are still an active research area.',
       ],
       scene: {
         nodes: {
-          m1: { kind: 'server', x: 0, y: 0, label: 'Machine 1', sub: 'hash-partitioned' },
+          m1: { kind: 'server', x: 0, y: 0, label: 'Machine 1', sub: 'hash of vertex ID' },
           m2: { kind: 'server', x: 20, y: 0, label: 'Machine 2' },
           m3: { kind: 'server', x: 10, y: 11, label: 'Machine 3' },
         },
         links: { a: { from: 'm1', to: 'm2', curve: -0.2 }, b: { from: 'm2', to: 'm3', curve: -0.2 }, c: { from: 'm3', to: 'm1', curve: -0.2 }, d: { from: 'm1', to: 'm3', curve: 0.2 } },
         flows: [{ link: 'a', kind: 'event', rate: 2 }, { link: 'b', kind: 'event', rate: 2 }, { link: 'c', kind: 'event', rate: 2 }, { link: 'd', kind: 'event', rate: 2 }],
-        notes: [{ x: 0, y: 18, w: 34, text: 'Related vertices scattered across machines ⇒ most messages cross the network.' }],
+        notes: [{ x: 0, y: 18, w: 34, text: 'Related vertices are scattered, so most messages cross the network.' }],
       },
     },
     {
@@ -97,7 +106,8 @@ export default {
       tag: 'insight',
       title: 'A naming confusion: dataflow DAGs vs. graph processing',
       body: [
-        'Dataflow engines (Spark, Flink, Tez) arrange <i>operators</i> as a directed acyclic graph — but that is a graph of computation steps, where the data itself is ordinary relational-style tuples. Graph <i>processing</i> (Pregel-style) is different: there the data itself has the shape of a graph, with vertices and edges as first-class citizens. Same word, two unrelated ideas.',
+        'Spark, Flink and Tez arrange the operators of a job as a directed acyclic graph. That graph is the computation. The records flowing through it are ordinary relational tuples.',
+        'Graph processing is a different use of the same word. There the data itself is vertices and edges. The operator DAG and the graph-shaped dataset are not the same thing.',
       ],
       scene: {
         nodes: {
@@ -105,6 +115,7 @@ export default {
           gp: { kind: 'graph', x: 20, y: 0, label: 'Graph data', sub: 'vertices + edges' },
         },
         links: {},
+        notes: [{ x: 0, y: 8, w: 34, text: 'Same word. One is the job’s shape. The other is the shape of the records.' }],
       },
     },
     {
@@ -112,8 +123,9 @@ export default {
       tag: 'technique',
       title: 'The move toward declarative, high-level APIs',
       body: [
-        'Writing raw map/reduce (or even raw operators) by hand is laborious, so <b>Pig, Hive, Cascading, Crunch</b>, and native APIs in Spark and Flink (inspired by FlumeJava) express a computation with relational-style building blocks: join, group by key, filter, aggregate — implemented underneath using the join algorithms from earlier in the chapter.',
-        'Declaring a join rather than hand-picking the algorithm lets a <b>cost-based query optimizer</b> (Hive, Spark, Flink) choose the best join strategy automatically, and even reorder joins to shrink intermediate state — borrowing directly from the query-optimizer ideas of Chapter 2. These high-level APIs also enable interactive, shell-driven exploration, echoing the Unix philosophy’s love of experimentation.',
+        'A report joins clicks to products and keeps only active products. Should you shuffle every click or first filter products down to a lookup table small enough to broadcast?',
+        'A <b>declarative</b> API describes the result: filter products, join by product ID, count by category. A cost-based optimizer can estimate the filtered size, pick a join algorithm and reorder compatible joins to shrink intermediate data.',
+        'Hive, Spark and Flink can make such choices. Inspect the plan and compare estimates with actual row counts: stale statistics can make an oversized broadcast look cheap.',
       ],
       scene: {
         nodes: {
@@ -130,13 +142,13 @@ export default {
       tag: 'tradeoff',
       title: 'Still not pure SQL: arbitrary code stays the edge',
       body: [
-        'Unlike SQL, MapReduce and its successors are built around <b>callback functions</b>: user code runs per record or per group, free to call into any library — parsing, NLP, image analysis, statistics — drawing on the full package ecosystem (Maven, npm, RubyGems), something database UDFs integrate with far less comfortably.',
-        'But declarative features help even outside joins: a trivial filter or field-selection callback has real per-record CPU overhead. Expressed declaratively instead, the optimizer can exploit column-oriented storage (reading only needed columns) and <span class="term">vectorized execution</span> — Hive, Spark DataFrames and Impala iterate over data in a CPU-cache-friendly inner loop, avoiding per-record function calls; Spark generates JVM bytecode, Impala generates native code via LLVM.',
-        'The effect: batch engines increasingly match MPP-database performance on the declarative parts while keeping MapReduce’s flexibility to run arbitrary code. Beyond business intelligence, reusable libraries are growing for machine learning (Mahout, MADlib) and spatial/similarity search (k-nearest-neighbors, genome matching) — specialized building blocks for an increasingly wide range of domains.',
+        'Consider a columnar file with a user ID, timestamp and large image. Declaring a date filter and selecting just the ID tells the engine it can skip the image column. A callback that accepts the entire row may hide that fact.',
+        '<span class="term">Vectorized execution</span> processes batches of values in tight loops rather than calling user code once per row. Reading fewer columns saves I/O; reducing function calls saves CPU time.',
+        'Keep operations declarative where possible, then use a user-defined function for specialized work such as classifying the remaining images. That keeps the flexibility of ordinary libraries without running expensive code on rows you would discard.',
       ],
       scene: {
         nodes: {
-          udf: { kind: 'worker', x: 0, y: 0, label: 'Callback / UDF', sub: 'arbitrary code' },
+          udf: { kind: 'worker', x: 0, y: 0, label: 'Callback', sub: 'arbitrary code' },
           col: { kind: 'table', x: 18, y: 0, label: 'Column store', sub: 'read only needed cols' },
           vec: { kind: 'cpu', x: 34, y: 0, label: 'Vectorized loop', sub: 'cache-friendly' },
         },
@@ -148,25 +160,25 @@ export default {
       short: 'Recap',
       tag: 'recap',
       title: 'Recap: graphs, and the rise of declarative batch APIs',
-      body: ['Pregel/BSP specializes batch processing for iterative graph algorithms by keeping vertex state across rounds; meanwhile high-level APIs push batch processing toward declarative, optimizer-driven execution, while keeping MapReduce’s openness to arbitrary code.'],
+      body: ['Pregel keeps each vertex’s state in memory and delivers messages in lockstep rounds, so an iterative graph algorithm does not reread the whole graph every pass. High-level APIs let you declare joins and let an optimizer pick the algorithm, while callbacks can still call ordinary libraries.'],
       compare: {
         head: ['', 'MapReduce', 'Pregel / BSP'],
         rows: [
-          ['State across iterations', 'None — fresh job each time', 'Kept in memory per vertex'],
-          ['Unit of work', 'Whole dataset per job', 'Per-vertex, per-round messages'],
-          ['Fault recovery', 'Rerun failed task', 'Checkpoint + rollback/recompute'],
+          ['State across iterations', 'None — a fresh job each round', 'Kept in memory per vertex'],
+          ['Unit of work', 'The whole dataset each job', 'New messages, per vertex, per round'],
+          ['Fault recovery', 'Rerun the failed task', 'Checkpoint, then roll back or recompute'],
         ],
       },
       quiz: {
-        q: 'In the Pregel model, why does a vertex with no incoming messages in a round do no work?',
-        options: ['Because the vertex keeps its state in memory across iterations and the function only needs to process new messages', 'Because Pregel skips vertices below a priority threshold', 'Because the graph is always fully materialized before each round'],
+        q: 'In Pregel, why can a vertex that voted to halt stay idle while its inbox is empty?',
+        options: ['Its state persists and a new message can reactivate it', 'Because Pregel skips vertices below a priority threshold', 'Because the graph is always fully materialized before each round'],
         answer: 0,
-        explain: 'Unlike MapReduce, which recomputes everything fresh each pass, Pregel vertices retain state between rounds — so a vertex with nothing new to process simply has nothing to do.',
+        explain: 'A halted vertex retains its state and waits for a message. An empty inbox alone does not stop an active vertex from running.',
       },
       scene: {
         nodes: {
-          g: { kind: 'graph', x: 0, y: 0, label: 'Pregel job', sub: 'stateful vertices' },
-          api: { kind: 'app', x: 20, y: 0, label: 'Declarative API', sub: 'optimizer picks join' },
+          g: { kind: 'graph', x: 0, y: 0, label: 'Pregel vertex', sub: 'state across rounds' },
+          api: { kind: 'app', x: 20, y: 0, label: 'Declarative API', sub: 'optimizer picks the join' },
         },
         links: {},
       },

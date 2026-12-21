@@ -32,8 +32,8 @@ export default {
       tag: 'setup',
       title: 'Moving to standardized, cross-language encodings',
       body: [
-        'JSON and <span class="term">XML</span> are the obvious contenders once you want more than one programming language to read your data. JSON’s popularity rides on built-in browser support (it is a subset of JavaScript) and its relative simplicity versus XML, which is often criticised as verbose and overly complex.',
-        '<span class="term">CSV</span> is another popular, less powerful, language-independent format. All three are textual, and thus somewhat human-readable — though their syntax is a popular topic of debate.',
+        'A Python service exports orders for a browser and a spreadsheet. Both can read text. Does that mean they will agree on the same order ID?',
+        '<span class="term">JSON</span> and <span class="term">XML</span> can express nested structures. <span class="term">CSV</span> suits rows and columns. All three still need agreement about the meaning of each field.',
       ],
       metrics: { size: 81 },
       scene: {
@@ -53,14 +53,15 @@ export default {
       tag: 'problem',
       title: 'Numbers are ambiguous',
       body: [
-        'XML and CSV cannot distinguish a number from a string that happens to look like one, except via an external schema. JSON distinguishes strings from numbers, but not integers from floats, and specifies no precision.',
-        'Integers above <b>2⁵³</b> cannot be represented exactly in an IEEE 754 double — the type JavaScript uses for all numbers. <span class="term">Twitter</span>’s 64-bit tweet IDs exceed that, so its API sends each ID <i>twice</i>: once as a JSON number, once as a decimal string, purely to dodge JavaScript’s rounding.',
+        'XML and CSV need a convention or schema to distinguish digits from a number. JSON distinguishes strings from numbers, but does not specify how precisely a reader must store a number.',
+        'JavaScript’s standard JSON parser represents numbers as double-precision <code>Number</code> values. Above 2⁵³, not every integer is representable. For example, 9007199254740993 rounds to 9007199254740992.',
+        'For an opaque ID, send the digits as text. Converting an already rounded number to a string or BigInt cannot recover the missing digit.',
       ],
-      callout: { kind: 'book', text: 'A 64-bit tweet ID parsed as a JS double silently loses precision — the string duplicate is the workaround.' },
+      callout: { kind: 'book', text: 'The Twitter API in Chapter 4 sent the ID as both a number and a decimal string. The string preserves the original digits.' },
       metrics: { size: 81 },
       scene: {
         groups: {
-          tweet: { x: 0, y: 2, label: 'Twitter API response', dir: 'col', cw: 20, tone: 'blue', cells: ['"id": 905832463, …', { t: '"id_str": "905832463…"', mark: 'new', sub: 'escape hatch for JS' }] },
+          tweet: { x: 0, y: 2, label: 'Twitter API response', dir: 'col', cw: 22, tone: 'blue', cells: ['"id": a 64-bit integer above 2⁵³', { t: '"id_str": the same digits as text', mark: 'new', sub: 'exact value for JavaScript' }] },
         },
         nodes: { js: { kind: 'app', x: 25, y: 5, label: 'JS client', sub: 'double-precision', state: 'hot' } },
         links: { r: { from: 'tweet', to: 'js' } },
@@ -71,8 +72,8 @@ export default {
       tag: 'problem',
       title: 'Binary strings, optional schemas, vague CSV',
       body: [
-        'JSON and XML handle Unicode text well but have <b>no binary string</b> type. People work around this by Base64-encoding binary data as text — a schema then has to say “interpret this as Base64”. It works, but it is hacky.',
-        'Both XML and JSON have optional schema languages, powerful but complex; many JSON tools skip schemas entirely. <span class="term">CSV</span> has no schema at all — row/column meaning is up to the application, and its escaping rules (what if a value contains a comma or newline?) are formally specified but not always correctly implemented.',
+        'JSON and XML handle Unicode text well. They have <b>no binary string</b> type. People encode those bytes as Base64 text. A schema then has to say that the text is Base64. It works, but it is a hack.',
+        'XML and JSON have optional schema languages. Those languages are powerful and hard. Many JSON tools skip them. <span class="term">CSV</span> has no schema. The application decides what each row and column means. Escaping for a comma or a newline inside a value is specified, but not every parser gets it right.',
       ],
       metrics: { size: 81 },
       scene: {
@@ -90,7 +91,7 @@ export default {
       tag: 'insight',
       title: 'Flawed, but good enough to stay popular',
       body: [
-        'Despite these flaws, JSON, XML and CSV are good enough for many purposes — especially as <b>data interchange formats</b> between organizations. When people just need to agree on a format, the difficulty of getting different organizations to agree on <i>anything</i> outweighs most other concerns.',
+        'JSON, XML, and CSV are still good enough for a lot of work. They are especially common when one organization sends data to another. People only have to agree on the format. Agreeing at all is the hard part.',
       ],
       metrics: { size: 81 },
       scene: {
@@ -99,7 +100,7 @@ export default {
           a: { kind: 'server', x: 6, y: 6, label: 'Billing system' },
           b: { kind: 'server', x: 26, y: 6, label: 'Partner system' },
         },
-        links: { x: { from: 'a', to: 'b', label: 'agreed JSON schema' } },
+        links: { x: { from: 'a', to: 'b', label: 'agreed format' } },
         flows: [{ link: 'x', kind: 'write', rate: 0.6 }],
       },
     },
@@ -108,8 +109,9 @@ export default {
       tag: 'technique',
       title: 'For internal use, trade readability for size',
       body: [
-        'Inside one organization there is less pressure to use a lowest-common-denominator format: you can pick something more compact or faster to parse. The gain is negligible on small data, but matters once you reach terabytes.',
-        'This spawned a profusion of binary encodings for JSON — <span class="term">MessagePack</span>, BSON, BJSON, UBJSON, BISON, Smile — and for XML (WBXML, Fast Infoset). None reached the adoption of plain JSON/XML. They add datatypes (e.g. integer vs. float, binary strings) but keep the same data model and, crucially, still have to embed every field name, since there is no schema.',
+        'Inside one organization you are freer to pick a format. It can be more compact or faster to parse. On a small dataset the gain is tiny. At terabytes, the format matters.',
+        'That produced many binary encodings for JSON: <span class="term">MessagePack</span>, BSON, BJSON, UBJSON, BISON, and Smile. XML has WBXML and Fast Infoset. None is as widely used as textual JSON or XML.',
+        'Some of them add types, such as a real integer or a binary string. They still use the JSON or XML data model. With no schema, they still write every field name into the record.',
       ],
       metrics: { size: 81 },
       scene: {
@@ -127,8 +129,8 @@ export default {
       tag: 'case',
       title: 'MessagePack, byte by byte',
       body: [
-        'Encoding Example 4-1 with MessagePack: <code>0x83</code> says “object, 3 fields” (top nibble 0x8 = object, bottom nibble 3 = count). <code>0xa8</code> says “string, length 8”, followed by the 8 ASCII bytes of <code>userName</code>. No escaping and no end marker are needed — the length prefix already tells the parser where the string ends.',
-        'The rest follows the same pattern: a type+length marker, then raw bytes.',
+        'MessagePack encodes Example 4-1 like this. The byte <code>0x83</code> means an object with 3 fields. The top nibble is the object type. The bottom nibble is the count. <code>0xa8</code> means a string of length 8, and the next 8 bytes are <code>userName</code>.',
+        'The length says where the string ends. There is no end marker and no escaping. The rest of the record is the same idea: a type and a length, then the raw bytes.',
       ],
       metrics: { size: 66 },
       good: ['size'],
@@ -156,8 +158,8 @@ export default {
       tag: 'tradeoff',
       title: 'Only a modest win — for now',
       body: [
-        'The MessagePack encoding is <b>66 bytes</b>, barely less than the <b>81 bytes</b> of textual JSON with whitespace stripped. All the “binary JSON” variants are similar in this regard. It’s not clear whether that small space saving (and perhaps a parsing speedup) is worth losing human-readability.',
-        'Because field names must still be spelled out in full, there is a ceiling on how much these formats can shrink. The next lessons show formats that break that ceiling by using a schema instead — down to just 32 bytes for the same record.',
+        'MessagePack is <b>66 bytes</b>. Textual JSON for the same record, with whitespace removed, is <b>81 bytes</b>. The other binary JSON formats are similar. It is not clear that the small saving is worth losing a format a person can read. A faster parse may come with it.',
+        'Field names are still written out in full, so these formats can only shrink so far. Later lessons use a schema instead. The same record then fits in 32 bytes.',
       ],
       metrics: { size: 66 },
       scene: {
@@ -178,14 +180,14 @@ export default {
       tag: 'recap',
       title: 'Recap: convenient, but loose',
       body: [
-        'JSON, XML and CSV are widely supported and good enough for cross-organization data interchange, but ambiguous about numbers and binary data, and inconsistent about schemas. Binary variants like MessagePack shave some bytes without fixing those gaps, because they still must embed field names.',
+        'JSON, XML, and CSV are widely supported. They are good enough to send data between organizations. They are vague about numbers and binary data, and uneven about schemas. MessagePack saves a few bytes. It still writes the field names, so it does not fix those gaps.',
       ],
       compare: {
         head: ['Format', 'Schema', 'Binary strings', 'Size (Example 4-1)'],
         rows: [
           ['Textual JSON', 'optional, complex', 'Base64 hack', '81 B'],
           ['CSV', 'none', 'no', '— (row/column only)'],
-          ['MessagePack', 'none (field names inline)', 'native', '66 B'],
+          ['MessagePack', 'none (field names inline)', 'some binary-JSON variants add them', '66 B'],
         ],
       },
       quiz: {

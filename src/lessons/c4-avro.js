@@ -33,8 +33,8 @@ export default {
       tag: 'setup',
       title: 'Avro: a schema with no tag numbers at all',
       body: [
-        '<span class="term">Apache Avro</span> started in 2009 inside Hadoop, when Thrift turned out not to fit Hadoop’s needs. It has two schema notations: <b>Avro IDL</b>, meant for humans, and an equivalent JSON form, meant for machines.',
-        'Look closely at the IDL for Example 4-1’s record: unlike Thrift or Protobuf, there are no numbers 1, 2, 3 anywhere. The writer’s schema above has 3 fields, the same 3 we’ve encoded before — Protocol Buffers’ 33 bytes is still the record to beat.',
+        'How can a decoder find the second field if there are no field tags? <span class="term">Apache Avro</span> uses the writer’s schema as a map of the bytes.',
+        'The diagram shows a three-field record. Avro IDL is a human-readable notation; the JSON schema describes the same layout for tools. Unlike Thrift and Protobuf, Avro does not require assigning a number to each field.',
       ],
       metrics: { bytes: 33, fields: 3 },
       scene: { groups: { av: avroSchema } },
@@ -44,8 +44,8 @@ export default {
       tag: 'case',
       title: 'The most compact encoding yet: 32 bytes',
       body: [
-        'Encoded with this schema, Example 4-1 takes just <b>32 bytes</b> — smaller than Protobuf’s 33. The byte stream has <i>no</i> field markers or type tags whatsoever: just the values, concatenated in schema order. A string is a length prefix plus UTF-8 bytes; an integer is a variable-length encoding like Thrift CompactProtocol’s.',
-        'To parse it, you walk the schema’s fields in order and use the schema to know each value’s type. There is nothing in the bytes to tell you a value is a string rather than, say, an integer.',
+        'With this schema, Example 4-1 is <b>32 bytes</b>. That is one byte smaller than Protobuf. The bytes have no field markers and no type tags. The values are written one after another, in schema order.',
+        'A string is a length prefix plus UTF-8 bytes. An integer uses the same variable-length encoding as Thrift CompactProtocol. To parse the bytes, you walk the schema’s fields in order and take each type from the schema. Nothing in the bytes says that a value is a string rather than an integer.',
       ],
       metrics: { bytes: 32, fields: 3 },
       good: ['bytes'],
@@ -64,7 +64,7 @@ export default {
             ],
           },
         },
-        notes: [{ x: 0, y: 12, w: 26, text: 'Decoding only works if the reader walks the fields in exactly the schema’s order.', tone: 'amber' }],
+        notes: [{ x: 0, y: 12, w: 26, text: 'No field names in the bytes. You need the writer’s schema to know what each value is.', tone: 'amber' }],
       },
     },
     {
@@ -72,8 +72,8 @@ export default {
       tag: 'insight',
       title: 'The writer’s schema and the reader’s schema',
       body: [
-        'When an application <b>encodes</b> data, it uses whatever schema version it has compiled in — the <span class="term">writer’s schema</span>. When another application later <b>decodes</b> that data, it is relying on its own version — the <span class="term">reader’s schema</span>.',
-        'The key idea: these two schemas <b>don’t need to be identical</b>, only compatible. Avro resolves the difference at decode time by comparing the two schemas side by side.',
+        'When an application <b>encodes</b> data, it uses the schema it was built with. That is the <span class="term">writer’s schema</span>. When another application <b>decodes</b> the data, it expects its own schema. That is the <span class="term">reader’s schema</span>.',
+        'The two schemas do not have to be the same. They only have to be compatible. At read time, Avro looks at them side by side and translates the writer’s data into the reader’s schema.',
       ],
       metrics: { bytes: 32, fields: 3 },
       scene: {
@@ -91,15 +91,17 @@ export default {
       tag: 'technique',
       title: 'Schema resolution: matched up by name',
       body: [
-        'Fields are matched by <b>name</b>, not position or tag, so the two schemas can even list fields in a different order. A field present only in the writer’s schema is <b>ignored</b>. A field present only in the reader’s schema is filled in with the <b>default value</b> declared in that schema (Figure 4-6 in the book).',
+        'Decode in the <b>writer’s order</b>, then match fields to the reader by <b>name</b>. Reordering fields in the reader does not rearrange the bytes.',
+        'In Figure 4-6, the reader ignores <code>photoURL</code>. It needs <code>userID</code>, which the writer lacks, so the reader must supply a default.',
+        'Check the types too. The early-release figure shows a writer’s <code>long</code> facing a reader’s <code>int</code>. Avro cannot narrow that branch, even if the value is small. A <code>null</code> branch shared by both schemas can still match.',
       ],
       metrics: { bytes: 32, fields: 4 },
       scene: {
         groups: {
-          writer: { x: 0, y: 1, label: 'writer’s schema', dir: 'col', cw: 18, tone: 'blue', cells: ['userName: string', 'favoriteNumber: union{null,long}', 'interests: array<string>'] },
-          reader: { x: 22, y: 1, label: 'reader’s schema', dir: 'col', cw: 18, tone: 'green', cells: ['userName: string', 'favoriteNumber: union{null,int}', { t: 'photoURL: string', mark: 'new', sub: 'filled with default' }, 'interests: array<string>'] },
+          writer: { x: 0, y: 1, label: 'writer’s schema', dir: 'col', cw: 18, tone: 'blue', cells: ['string userName', 'union {null, long} favoriteNumber', 'array<string> interests', { t: 'string photoURL', sub: 'reader has no match: ignored' }] },
+          reader: { x: 22, y: 1, label: 'reader’s schema', dir: 'col', cw: 18, tone: 'green', cells: [{ t: 'long userID (needs default)', mark: 'new' }, { t: 'union {null, int} favoriteNumber', tone: 'red' }, 'string userName', 'array<string> interests'] },
         },
-        notes: [{ x: 0, y: 11, w: 40, text: '“interests” matches by name even though it sits in a different position in each schema.', tone: 'teal' }],
+        notes: [{ x: 0, y: 12, w: 40, text: 'Names match across positions. A long value cannot be read as int.', tone: 'teal' }],
       },
     },
     {
@@ -107,8 +109,9 @@ export default {
       tag: 'technique',
       title: 'Compatibility rule: only add/remove fields with defaults',
       body: [
-        'Backward and forward compatibility both reduce to one rule: you may add or remove a field only if it has a <b>default value</b>. Add a defaulted field, and old readers of new data just get the default. Remove a defaulted field, and new readers of old data also get the default.',
-        'Avro has no built-in “nullable” — to allow <code>null</code> you must declare a <b>union type</b>, e.g. <code>union { null, long, string }</code>, and <code>null</code> can only be a default if it’s one of the union’s branches. That is more verbose than “everything nullable”, but it is explicit about what can be null. Renaming a field is possible via <b>aliases</b> in the reader’s schema — backward compatible, but not forward compatible — and adding a union branch is likewise backward but not forward compatible.',
+        'For compatibility <b>in both directions</b>, give a new field a default. An old reader ignores the new field (forward compatibility). A new reader uses its default when reading old records (backward compatibility).',
+        'Remove a field and the roles reverse. An old reader needs its own default if the new writer omits the field. A default fills a missing field during reading; it does not make the writer free to skip encoding a field in its schema.',
+        'A nullable field can use a union of null and another type. Under the rules in this edition, put null first for a null default. A new reader can use an alias for an old field name; old readers cannot anticipate that rename.',
       ],
       metrics: { bytes: 32, fields: 4 },
       scene: {
@@ -123,8 +126,9 @@ export default {
       tag: 'problem',
       title: 'But how does the reader know the writer’s schema?',
       body: [
-        'We can’t ship the whole schema with every tiny record — it would dwarf the 32 bytes of actual data. Avro handles this differently depending on context:',
-        '<b>Large file of many records</b> (its original Hadoop use case): write the schema <i>once</i>, at the start of an Avro <span class="term">object container file</span>. <b>Database with individually written records</b>: store a version number in each record, and keep a schema registry keyed by version (this is how LinkedIn’s Espresso works). <b>Network connection</b>: negotiate the schema once at connection setup, then reuse it for the connection’s lifetime (the Avro RPC protocol does this).',
+        'Attaching a full schema to every 32-byte record would often cost more than the data itself. Where the reader finds it depends on the context.',
+        'A large file of many records, Avro’s original Hadoop use, writes that schema once at the start of an <span class="term">object container file</span>. A database row can carry a version number instead, and the database keeps each version of the schema. Espresso does this. The version can be a counter or a hash of the schema.',
+        'On a two-way network connection the two processes negotiate the schema at setup and keep it for the life of the connection. Avro RPC works that way.',
       ],
       metrics: { bytes: 32, fields: 4 },
       scene: {
@@ -140,8 +144,9 @@ export default {
       tag: 'technique',
       title: 'Friendlier to dynamically generated schemas',
       body: [
-        'Because Avro’s schema has no tag numbers, it is far easier to <b>generate automatically</b>. Example: dump a relational table to Avro by turning each column into a field — the field name <i>is</i> the column name, no manual numbering required. If the table later gains or loses a column, you just regenerate the schema and export again; readers match the new writer’s schema to their own reader’s schema by name.',
-        'With Thrift or Protobuf, someone would have to <b>hand-assign tag numbers</b> to each column every time the table schema changes, carefully avoiding tags used before — a manual, error-prone step that was never a design goal for either format.',
+        'Avro’s schema has no tag numbers, so it is easier to <b>generate</b>. Dump a relational table by turning each column into a field. The field name is the column name. You do not assign numbers by hand.',
+        'If the table later gains or loses a column, generate the schema again and export again. Readers match the new writer’s schema to their own schema by field name.',
+        'With Thrift or Protobuf, field tags would likely be assigned <b>by hand</b> each time a column is added or removed. A generator could do it only if it never reused an old tag. Dynamic schemas were a design goal for Avro, not for those two.',
       ],
       metrics: { bytes: 32, fields: 4 },
       scene: {
@@ -159,8 +164,8 @@ export default {
       tag: 'tradeoff',
       title: 'Code generation is optional, not required',
       body: [
-        'Thrift and Protobuf lean on code generation: useful in statically typed languages (Java, C++, C#) for efficient structures, compile-time type checking and IDE autocomplete. In dynamically typed languages (JavaScript, Ruby, Python) that benefit mostly disappears, and generation is often seen as an unwanted build step — especially awkward for a dynamically <i>generated</i> schema.',
-        'Avro supports codegen for static languages but works perfectly well without it: an object container file is <b>self-describing</b> — open it like a JSON file and read the data straight away. That is especially handy for dynamically typed tools like Apache Pig, which can analyze Avro files without any schema setup at all.',
+        'Thrift and Protobuf rely on generated code. In Java, C++, and C# that gives you efficient structures, compile-time checks, and autocomplete. JavaScript, Ruby, and Python have no compile-time checker to satisfy. Generating code is often an unwanted build step, especially when the schema itself was generated.',
+        'Avro can generate code for static languages. It also works with none. An object container file includes the writer’s schema, so it is <b>self-describing</b>. You open it the way you open JSON. Apache Pig can analyze those files without a separate schema setup.',
       ],
       metrics: { bytes: 32, fields: 4 },
       scene: {

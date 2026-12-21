@@ -22,17 +22,30 @@ function tally(set) {
   return { ok, shown, n: set.exercises.length };
 }
 
+function nextExercise(set, lessonId) {
+  return set.exercises.find(e => (!lessonId || e.ref.lesson === lessonId) && !locked(stOf(set, e)));
+}
+
+export function practiceLink(lesson) {
+  const set = setByKey.get(String(lesson.chapter.n));
+  if (!set?.exercises.length) return '';
+  const next = nextExercise(set, lesson.id);
+  const review = next || set.exercises.find(e => e.ref.lesson === lesson.id);
+  const label = review ? `${next ? 'Practice' : 'Review'}: ${esc(review.title)}` : `Practice ${chLabel(set.chapter)}`;
+  return `<a class="goals-practice" href="#/practice/${set.chapter.n}${review ? `/${review.id}` : ''}">${icon('Dumbbell')}<span>${label}</span>${icon('ArrowRight')}</a>`;
+}
+
 // ───────────────────────── overview ─────────────────────────
 
 export function practiceIndex(app) {
   const ready = sets.filter((s) => s.exercises.length);
   const tot = ready.reduce((a, s) => { const t = tally(s); a.ok += t.ok; a.n += t.n; return a; }, { ok: 0, n: 0 });
-  const next = ready.find((s) => { const t = tally(s); return t.ok + t.shown < t.n; });
+  const next = ready.find(s => nextExercise(s));
   let out = `<div class="home practice-home"><section class="hero">
     <p class="eyebrow">${icon('Dumbbell')} Practice · ${tot.n} exercises in ${ready.length} workbooks</p>
     <h1>You read it. Now <em>work it out yourself.</em></h1>
-    <p class="lead">Every chapter has a workbook: calculations with the book’s numbers, incidents to diagnose, mechanisms to put in order, and design problems with a model answer. Answers are checked right here, and every exercise links back to the lesson step that teaches it.</p>
-    <div class="hero-cta">${next ? `<a class="btn btn-primary" href="#/practice/${next.chapter.n}">${icon('Play')} ${tot.ok ? 'Continue' : 'Start'}: ${chLabel(next.chapter)}</a>` : ''}<span class="hero-meta">${tot.ok} / ${tot.n} solved</span></div>
+    <p class="lead">Diagnose an incident, trace a write or size a system. Try an answer before opening the hint. Each exercise links to the lesson that explains it. Design problems include a model answer and a checklist for reviewing your own solution.</p>
+    <div class="hero-cta">${next ? `<a class="btn btn-primary" href="#/practice/${next.chapter.n}/${nextExercise(next).id}">${icon('Play')} ${tot.ok ? 'Continue' : 'Start'}: ${chLabel(next.chapter)}</a>` : ''}<span class="hero-meta">${tot.ok} / ${tot.n} solved</span></div>
     <ul class="how ex-types">${Object.values(TYPES).map((t) => `<li>${icon(t.icon)}<span><b>${t.label}</b> — ${t.blurb}</span></li>`).join('')}</ul>
   </section><section class="roadmap" aria-label="Workbooks">`;
   for (const p of parts) {
@@ -204,8 +217,15 @@ export function practiceSet(app, key, focusId) {
   }
   document.title = `Practice · ${chLabel(set.chapter)} · Data Notebook`;
   const target = focusId && $(`#ex-${CSS.escape(focusId)}`);
-  if (target) target.scrollIntoView({ block: 'start', behavior: already ? 'smooth' : 'auto' });
-  else if (!already) window.scrollTo(0, 0);
+  if (target) {
+    // Web fonts can move a late exercise by several screens on first load.
+    const hash = location.hash;
+    const jump = () => {
+      if (target.isConnected && location.hash === hash) target.scrollIntoView({ block: 'start', behavior: already ? 'smooth' : 'auto' });
+    };
+    if (already) jump();
+    else requestAnimationFrame(() => document.fonts.ready.then(jump));
+  } else if (!already) window.scrollTo(0, 0);
 }
 
 // ───────────────────────── interaction ─────────────────────────
@@ -288,7 +308,8 @@ function wire(set) {
   });
 
   // Editing an answer after a wrong check clears the verdict; drafts and rubric ticks save as you go.
-  main.addEventListener('change', (ev) => {
+  // Clear a numeric verdict while typing. Waiting until blur moves Check between pointerdown and click.
+  main.addEventListener('input', (ev) => {
     const el = ev.target.closest('.ex');
     if (!el) return;
     const { e, k, st } = ctx(el);

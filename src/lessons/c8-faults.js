@@ -1,12 +1,12 @@
 // Chapter 8 · Faults and partial failures; cloud vs supercomputing (pp. 265–269)
-const pc = (o = {}) => ({ kind: 'cpu', x: 0, y: 6, size: 'lg', label: 'One computer', sub: 'deterministic', ...o });
+const pc = (o = {}) => ({ kind: 'cpu', x: 0, y: 6, size: 'lg', label: 'One computer', sub: 'idealized model', ...o });
 
 export default {
   id: 'c8-faults',
   chapter: 8,
   order: 1,
   title: 'Faults and Partial Failures',
-  summary: 'One computer either works or crashes; a distributed system can be half-broken, and you may not even know it.',
+  summary: 'A checkout can fail while the catalog still works. What can the caller safely retry?',
   minutes: 12,
   level: 'intermediate',
   pages: '265–269',
@@ -18,22 +18,22 @@ export default {
     { id: 'service', label: 'Service', icon: 'Activity' },
   ],
   goals: [
-    { text: 'Why one computer is designed to be all-or-nothing', step: 2 },
-    { text: 'What a partial failure is, and why it is nondeterministic', step: 3 },
-    { text: 'How supercomputers handle faults: checkpoint and restart everything', step: 5 },
-    { text: 'Why internet services must tolerate faults instead', step: 6 },
-    { text: 'Building a reliable system from unreliable parts, and where that stops', step: 8 },
+    { text: 'Why a clean crash is easier to handle than silent corruption', step: 2 },
+    { text: 'What a partial failure is, and why the same call can work or fail', step: 3 },
+    { text: 'How a supercomputer handles a fault: checkpoint, then stop and restart', step: 5 },
+    { text: 'Why an internet service has to keep running through faults', step: 6 },
+    { text: 'How a reliable system sits on unreliable parts, and where that stops', step: 8 },
   ],
   steps: [
     {
-      short: 'Turn up pessimism',
+      short: 'Missing reply',
       tag: 'setup',
-      title: 'Assume that anything that can go wrong will go wrong',
+      title: 'The cart still works. Did checkout save the order?',
       body: [
-        'Earlier chapters looked at failover, replication lag and transaction isolation, but they were still too optimistic. This chapter turns pessimism to the maximum: <b>anything that can go wrong will go wrong</b>.',
-        'It covers three kinds of trouble: <b>networks</b>, <b>clocks and timing</b>, and how a node can <b>know</b> anything at all. One exception: faults are assumed to be non-Byzantine (nodes do not lie). That comes up near the end.',
+        'Node A sends an order to B. The catalog still loads, but A gets no receipt. B might be down, or it might have saved the order just before the return link failed.',
+        'A sees the same symptom in both cases. Retrying could create a second order. Start by separating what A <b>observed</b> from what it <b>assumes</b> about B.',
       ],
-      callout: { kind: 'book', text: 'The chapter opens with a playful nod to Kyle Kingsbury’s 2013 essay on network partitions: however laggy the network gets, the data still has to go somewhere.' },
+      callout: { kind: 'tip', text: 'Give each order a stable ID. If B records that ID and the order atomically, it can recognize a retry.' },
       metrics: { nodes: 2, broken: '?', service: '?' },
       scene: {
         nodes: {
@@ -49,11 +49,11 @@ export default {
     {
       short: 'One computer',
       tag: 'setup',
-      title: 'A single computer is fully working or fully broken',
+      title: 'Why prefer a clean crash to a wrong result?',
       body: [
-        'On one machine, when the hardware works, the same operation always gives the same result: the program is <span class="term">deterministic</span>. A flaky single-machine program is usually just badly written software.',
-        'If the hardware does fail (memory corruption, a loose connector), you usually get a <b>total failure</b>: a kernel panic or a blue screen. That is a deliberate design choice. A crash is better than a wrong answer, because wrong results are hard and confusing to deal with.',
-        'So a computer hides the fuzzy physics underneath and offers an <b>idealized system model</b> of mathematical perfection. That goal goes all the way back to the very first digital computer.',
+        'Consider a function that adds up a fixed list of invoice amounts. Given the same inputs and state, a <span class="term">deterministic</span> calculation returns the same total.',
+        'Hardware and operating systems try to preserve that model. If the machine detects an uncorrectable memory error, stopping can be safer than sending out a plausible but wrong invoice.',
+        '“Correct result or crash” is a useful simplification, not a law. A single machine can also suffer silent corruption or lose just one device.',
       ],
       metrics: { nodes: 1, broken: 0, service: 'OK' },
       good: ['service'],
@@ -64,7 +64,7 @@ export default {
           dead: { kind: 'app', x: 14, y: 11, icon: 'Skull', tone: 'red', label: 'Crashes', sub: 'kernel panic' },
         },
         links: { o: { from: 'pc', to: 'ok', tone: 'green' }, d: { from: 'pc', to: 'dead', tone: 'red', dash: true } },
-        notes: [{ x: 26, y: 4, w: 11, text: 'Nothing in between: never a silently wrong answer.', tone: 'paper' }],
+        notes: [{ x: 26, y: 4, w: 11, text: 'Prefer a full crash to a wrong answer.', tone: 'paper' }],
       },
     },
     {
@@ -72,10 +72,10 @@ export default {
       tag: 'problem',
       title: 'Distributed: some parts broken, others fine',
       body: [
-        'Once software runs on several computers connected by a network, the idealized model is gone. We have to face the messy physical world.',
-        'Some parts of the system can be broken in unpredictable ways while other parts work fine. This is a <span class="term">partial failure</span>. Partial failures are <span class="term">nondeterministic</span>: an operation involving several nodes and the network may sometimes work and sometimes fail. <b>You may not even know whether it succeeded.</b>',
+        'Software on several computers, linked by a network, does not get that clean model. Some parts can be broken while other parts work. That is a <span class="term">partial failure</span>.',
+        'Partial failures are <span class="term">nondeterministic</span>. The same call across nodes and the network sometimes works and sometimes fails. <b>You may not even know whether it succeeded.</b>',
       ],
-      callout: { kind: 'book', text: 'Coda Hale’s list: long-lived network partitions inside one datacenter, PDU failures, switch failures, accidental power cycles of whole racks, whole-DC backbone and power failures, and a driver crashing his pickup truck into a DC’s HVAC system.' },
+      callout: { kind: 'book', text: 'Several replicas can fail together. A rack that loses power takes every replica in it offline.' },
       metrics: { nodes: 4, broken: 2, service: '?' },
       bad: ['service'],
       scene: {
@@ -98,9 +98,9 @@ export default {
       tag: 'setup',
       title: 'Three ways to build large-scale computing',
       body: [
-        'At one end is <span class="term">high-performance computing (HPC)</span>: supercomputers with thousands of CPUs for compute-heavy science such as weather forecasting or molecular dynamics.',
-        'At the other end is <span class="term">cloud computing</span>. The term is not well defined, but it usually means multitenant datacenters, commodity machines on an IP network (often Ethernet), elastic on-demand resources and metered billing.',
-        'Traditional enterprise datacenters sit somewhere between the two. Each philosophy handles faults very differently.',
+        '<span class="term">High-performance computing (HPC)</span> is one end. Supercomputers with thousands of CPUs run weather forecasts and molecular dynamics.',
+        '<span class="term">Cloud computing</span> is the other end. The name is fuzzy. It usually means shared datacenters, commodity machines on IP (often Ethernet), capacity you turn on when you need it, and a bill for what you use.',
+        'A traditional enterprise datacenter sits between those two. Each one handles faults differently.',
       ],
       metrics: { nodes: '1000s', broken: null, service: null },
       scene: {
@@ -115,11 +115,11 @@ export default {
     {
       short: 'Checkpoint+halt',
       tag: 'technique',
-      title: 'Supercomputers turn partial failure into total failure',
+      title: 'One recovery strategy: restart the whole job',
       body: [
-        'An HPC job checkpoints its state to durable storage from time to time. If one node fails, the usual fix is to <b>stop the whole cluster</b>, repair the node, and restart the computation from the last checkpoint.',
-        'So a supercomputer behaves more like one big single-node computer than a distributed system: if any part fails, let everything crash, like a kernel panic.',
-        'They use specialized, reliable hardware that talks through shared memory and <span class="term">RDMA</span>, often over multidimensional mesh or torus topologies. That gives very good performance and is reliable enough for HPC.',
+        'A weather simulation periodically saves a <b>checkpoint</b>: enough state to resume the calculation. If a node fails, the job can stop all its workers and restart them together from the last complete checkpoint.',
+        'Restarting from one consistent state avoids mixing results from different simulation steps. More frequent checkpoints cost more I/O but reduce the work lost on a crash.',
+        'These jobs often run on specialized hardware with fast communication such as <span class="term">remote direct memory access (RDMA)</span>, which lets one machine access memory on another.',
       ],
       metrics: { nodes: '1000s', broken: 1, service: 'halted' },
       bad: ['service'],
@@ -132,7 +132,7 @@ export default {
           n2: { kind: 'cpu', x: 15, y: 12, label: 'Node', state: 'down' },
           n3: { kind: 'cpu', x: 26, y: 12, label: 'Node', state: 'dim' },
         },
-        notes: [{ x: 31, y: 9, w: 7, text: 'One fault → whole cluster stops.', tone: 'paper' }],
+        notes: [{ x: 31, y: 9, w: 7, text: 'One fault → whole job stops.', tone: 'paper' }],
       },
     },
     {
@@ -140,11 +140,11 @@ export default {
       tag: 'insight',
       title: 'Internet services cannot stop the world',
       body: [
-        'This book is about internet services, which look very different. They are <b>online</b>: they must serve users with low latency at any time, so stopping the cluster for repairs is unacceptable. Offline batch jobs like weather simulations can be stopped and restarted cheaply.',
-        'Nodes are <b>commodity machines</b>, cheaper for the same performance but with higher failure rates. Networks are IP/Ethernet arranged in <span class="term">Clos topologies</span> for high bisection bandwidth.',
-        'With thousands of nodes, <b>something is always broken</b>. If the error-handling strategy were to give up, the system would never work.',
+        'Shoppers cannot wait for a cluster restart whenever a server fails. A load balancer can route requests to surviving servers if they have enough spare capacity and access to the required data.',
+        'Many services use <b>commodity machines</b> connected by Ethernet. Lower hardware costs make it practical to run extra replicas, but the software must handle failures.',
+        'Even if each machine rarely fails, a large fleet can have several repairs underway at once. Stopping everything for each repair would turn local faults into repeated outages.',
       ],
-      metrics: { nodes: '1000s', broken: '≥1 always', service: 'OK' },
+      metrics: { nodes: '1000s', broken: 1, service: 'OK' },
       good: ['service'],
       scene: {
         nodes: {
@@ -163,9 +163,9 @@ export default {
       tag: 'solution',
       title: 'Fault tolerance pays off in operations',
       body: [
-        'If the system keeps working while nodes fail, you can do a <b>rolling upgrade</b>, restarting one node at a time while users keep being served. In the cloud, if a VM performs badly, kill it and request a new one.',
-        'Geographically distributed deployments put data close to users, but then traffic goes over the internet, which is slow and unreliable compared to a local network.',
-        'So we must <b>accept partial failure and build fault tolerance into the software</b>. This matters even for small systems: sooner or later some part breaks. Test unlikely faults deliberately too. <i>Suspicion, pessimism and paranoia pay off.</i>',
+        'If the service keeps running while a node fails, you can do a <b>rolling upgrade</b>: restart one node at a time, and users stay served. In the cloud, kill a slow VM and request a new one.',
+        'Putting data near users sends traffic over the internet. That path is slower and less reliable than a local network.',
+        'Test the failure path: take a replica offline, watch latency on its peers, then check that the replica catches up before you restart the next one.',
       ],
       changes: ['+ Rolling upgrade, one node at a time', '+ Replace slow VMs freely', '~ Fault handling is part of the design'],
       metrics: { nodes: 3, broken: 1, service: 'OK' },
@@ -185,11 +185,11 @@ export default {
       tag: 'insight',
       title: 'A reliable system from unreliable components',
       body: [
-        'You might think a system can only be as reliable as its weakest link. Not so: building a more reliable system on a less reliable base is an old idea in computing.',
-        '<b>Error-correcting codes</b> send data accurately over a channel that sometimes flips bits. <b>TCP</b> runs on unreliable <b>IP</b>, which may drop, delay, duplicate or reorder packets; TCP retransmits, removes duplicates and puts packets back in order.',
-        'There is always a limit. Error correction fails if interference swamps the signal, and TCP <b>cannot remove network delay</b>. Still, the higher layer handles the tricky low-level faults, so the remaining ones are easier to reason about.',
+        'A system is not limited to its weakest part. Building a more reliable layer on a less reliable base is an old idea.',
+        '<b>Error-correcting codes</b> get data across a channel that flips some bits. <b>IP</b> may drop, delay, duplicate, or reorder packets. <b>TCP</b> retransmits, drops duplicates, and puts packets back in order.',
+        'There is a limit. Error correction fails when interference swamps the signal. TCP <b>cannot remove delay</b>. The higher layer still helps: it handles the low-level faults, so the ones left are easier to reason about.',
       ],
-      callout: { kind: 'insight', text: 'This is the pattern for the rest of the book: hide some faults behind an abstraction, and be clear about which faults still get through.' },
+      callout: { kind: 'insight', text: 'Hide some faults behind a cleaner interface. Say which faults still get through.' },
       metrics: { nodes: null, broken: null, service: null },
       scene: {
         groups: {
@@ -206,13 +206,13 @@ export default {
       short: 'Recap',
       tag: 'recap',
       title: 'Recap: partial failure is the defining problem',
-      body: ['A distributed system has to keep working while some of its parts are broken, and often without knowing which ones.'],
+      body: ['A distributed system has to keep working while some parts are broken. Often you do not know which parts.'],
       compare: {
         head: ['', 'Single computer', 'Supercomputer (HPC)', 'Internet service'],
         rows: [
-          ['On a fault', 'Crash entirely', 'Stop cluster, restart from checkpoint', 'Keep serving; tolerate it'],
+          ['On a fault', 'Ideally, fail cleanly', 'Stop job, restart from checkpoint', 'Keep serving; tolerate it'],
           ['Hardware', 'One machine', 'Specialized, reliable', 'Commodity, fails more'],
-          ['Network', 'None', 'Shared memory, RDMA, torus', 'IP/Ethernet, Clos; internet'],
+          ['Communication', 'Local memory', 'Often shared memory or RDMA', 'Usually IP over Ethernet'],
           ['Availability need', 'n/a', 'Offline batch', 'Online, low latency, always'],
         ],
       },
@@ -225,7 +225,7 @@ export default {
       metrics: { nodes: '1000s', broken: '≥1', service: 'OK' },
       scene: {
         nodes: {
-          a: { kind: 'cpu', x: 0, y: 5, size: 'lg', label: 'All or nothing', sub: 'one machine' },
+          a: { kind: 'cpu', x: 0, y: 5, size: 'lg', label: 'Fail cleanly', sub: 'idealized model' },
           b: { kind: 'server', x: 15, y: 5, size: 'lg', label: 'Partial', sub: 'distributed', state: 'hot' },
           c: { kind: 'app', x: 30, y: 5, size: 'lg', icon: 'Shield', tone: 'green', label: 'Tolerate', sub: 'in software' },
         },

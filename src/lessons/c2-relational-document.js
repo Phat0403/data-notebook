@@ -1,7 +1,8 @@
 // Chapter 2 · Relational model vs. document model: NoSQL and the résumé example (pp. 25–31, Figures 2-1, 2-2, Example 2-1)
 const row = (x, y, cells, extra = {}) => ({ x, y, cells, ...extra });
 
-// Figure 2-1, condensed: users row + the one-to-many tables keyed by user_id
+// Figure 2-1, condensed: users row + the one-to-many tables keyed by user_id.
+// regions and industries are many-to-one; the next lesson draws them.
 const usersHead = row(0, 1, ['user_id', 'first_name', 'last_name', 'region_id', 'industry_id'], { label: 'users', tone: 'blue' });
 const usersRow = row(0, 2.6, ['251', 'Bill', 'Gates', 'us:91', '131'], { tone: 'paper' });
 const positions = row(0, 7, ['251', 'Co-chair', 'Bill & Melinda Gates F…'], { label: 'positions', tone: 'violet' });
@@ -17,7 +18,7 @@ export default {
   chapter: 2,
   order: 1,
   title: 'Relational vs. Document: The Résumé',
-  summary: 'Why SQL dominated for 30 years, why NoSQL appeared, and how a LinkedIn profile looks as tables versus as one JSON document.',
+  summary: 'Compare two ways to load a résumé: join rows by user ID or fetch a nested document. See why teams mix the two.',
   minutes: 14,
   level: 'beginner',
   pages: '25–31',
@@ -29,43 +30,44 @@ export default {
   ],
   goals: [
     { text: 'Data models are layered, each hiding the one below', step: 1 },
-    { text: 'Why the relational model outlived every competitor', step: 3 },
+    { text: 'Why relational tables spread beyond business applications', step: 3 },
     { text: 'The four forces behind NoSQL, and polyglot persistence', step: 4 },
     { text: 'The impedance mismatch between objects and tables', step: 6 },
-    { text: 'Three ways to store one-to-many data, and the JSON locality win', step: 8 },
+    { text: 'Three ways to store one-to-many data and when nesting helps', step: 8 },
   ],
   steps: [
     {
       short: 'Layers',
       tag: 'setup',
-      title: 'Every application stacks one data model on another',
+      title: 'Does a JSON response need a document database?',
       body: [
-        'Data models shape not only how software is written but how we <b>think about the problem</b>. Most applications layer models: the real world is modelled as application objects; those are stored in a general-purpose model (JSON, tables, a graph); the database engineers represent that as bytes; hardware engineers represent bytes as currents, light or magnetic fields.',
-        'Each layer hides the complexity below behind a clean <span class="term">data model</span>. Every model also embodies assumptions: some operations are fast, some are awkward, some are not supported at all.',
+        'A profile endpoint returns one person and a list of jobs. Must the database store that exact tree? No. The same response could come from a document, several SQL tables or a graph.',
+        'A <span class="term">data model</span> defines how you represent facts and relationships. The API exposes a profile; the database might hold rows linked by user ID. Its storage engine turns those rows into bytes. Each layer can change without exposing every detail to the next.',
+        'Try a second request: “Find everyone who worked at Microsoft.” A layout that makes one profile easy to fetch may make this search harder. Compare both requests before choosing.',
       ],
-      callout: { kind: 'book', text: 'This chapter is about layer 2 — general-purpose models for storing and querying data: relational, document and graph. Chapter 3 is about layer 3, how storage engines implement them.' },
+      callout: { kind: 'book', text: 'This chapter is layer 2: general-purpose models for storing and querying data, including relational, document, and graph. Chapter 3 is layer 3, how storage engines implement those models.' },
       metrics: { queries: null, tables: null },
       scene: {
         nodes: {
           world: { kind: 'users', x: 0, y: 6, label: 'Real world', sub: 'people, money, sensors' },
-          objs: { kind: 'app', x: 12, y: 6, label: 'App objects', sub: 'classes + APIs' },
+          objs: { kind: 'app', x: 12, y: 6, label: 'App objects', sub: 'structures + APIs' },
           model: { kind: 'doc', x: 24, y: 6, label: 'General model', sub: 'JSON · tables · graph', state: 'focus', tags: [{ text: 'this chapter', tone: 'violet' }] },
           bytes: { kind: 'disk', x: 36, y: 6, label: 'Bytes', sub: 'memory · disk · network' },
         },
         links: { a: { from: 'world', to: 'objs' }, b: { from: 'objs', to: 'model' }, c: { from: 'model', to: 'bytes' } },
-        notes: [{ x: 26, y: 12, w: 12, text: 'Layer 3 → Chapter 3 (storage engines)', tone: 'gray' }],
+        notes: [{ x: 24, y: 12, w: 14, text: 'Bytes are layer 3, covered in Chapter 3', tone: 'gray' }],
       },
     },
     {
       short: 'Relational',
       tag: 'setup',
-      title: 'The relational model: relations of unordered tuples',
+      title: 'Rows have keys, not guaranteed positions',
       body: [
-        'The best-known model is SQL’s, based on the <span class="term">relational model</span> Edgar Codd proposed in 1970: data is organised into <b>relations</b> (tables), each an unordered collection of <b>tuples</b> (rows).',
-        'Many doubted it could be implemented efficiently, yet by the mid-1980s RDBMSs and SQL were the tool of choice. Their roots were <b>business data processing</b> on 1960s–70s mainframes: transaction processing (sales, bank transactions, airline reservations, stock-keeping) and batch processing (invoicing, payroll, reporting).',
+        'To find Grace’s account, ask for account A-42, not “the second record”. In Edgar Codd’s 1970 <span class="term">relational model</span>, a relation (table) contains tuples (rows) with no inherent order. Ask for a specific order with <b>ORDER BY</b>.',
+        'Early business systems handled individual transactions such as reservations and batch jobs such as payroll. By the mid-1980s relational databases and SQL were widely used for both.',
       ],
-      callout: { kind: 'insight', text: 'Other databases of the era made developers think about the internal representation of data. The relational model hid that detail behind a cleaner interface.' },
-      metrics: { queries: 1, tables: 1 },
+      callout: { kind: 'insight', text: 'Other databases of that time made developers think about the internal layout of the data. The relational model hid that layout behind a cleaner interface.' },
+      metrics: { queries: null, tables: null },
       scene: {
         nodes: { mf: { kind: 'server', x: 0, y: 5, label: 'Mainframe', sub: '1960s–70s' } },
         groups: {
@@ -75,16 +77,16 @@ export default {
           r3: row(9, 6.8, ['A-93', 'Edgar', '310.25'], { cw: 6, tone: 'paper', note: 'tuples (rows) — no inherent order' }),
         },
         links: { l: { from: 'mf', to: 'r2' } },
-        notes: [{ x: 30, y: 2, w: 10, text: 'Codd, 1970 → dominant by mid-1980s', tone: 'amber' }],
+        notes: [{ x: 30, y: 2, w: 10, text: 'Codd, 1970. Usual tool by the mid-1980s.', tone: 'amber' }],
       },
     },
     {
       short: 'Challengers',
       tag: 'insight',
-      title: 'Every challenger generated hype — none lasted',
+      title: 'Why tables travelled beyond payroll',
       body: [
-        'In the 1970s and early 80s the <b>network</b> and <b>hierarchical</b> models were the alternatives; the relational model came to dominate them. <b>Object databases</b> came and went in the late 1980s–early 90s. <b>XML databases</b> appeared in the early 2000s but saw only niche adoption.',
-        'Meanwhile relational databases <b>generalised remarkably well</b> beyond business data processing: online publishing, discussion, social networking, e-commerce, games, SaaS — much of the web still runs on them. The dominance has lasted around 25–30 years, an eternity in computing.',
+        'A bank can find accounts by customer; a publisher can find articles by author. Both can use the same operations: select matching rows and join them by key. Neither needs to follow a fixed route through stored records.',
+        'Hierarchical and network systems competed with relational databases in the 1970s. Object databases and XML stores followed. They found uses, but none displaced SQL across industries. The timeline shows periods of prominence, not retirement dates.',
       ],
       scene: {
         timeline: {
@@ -94,12 +96,12 @@ export default {
             { id: 'alt', label: 'Challengers', kind: 'db', tone: 'gray' },
           ],
           items: [
-            { op: 'Codd paper', lane: 'rel', t: 1970 },
-            { bar: 'dominant', lane: 'rel', t: 1985, t2: 2015, tone: 'blue' },
-            { bar: 'network / hierarchical', lane: 'alt', t: 1968, t2: 1984, tone: 'gray' },
-            { bar: 'object DBs', lane: 'alt', t: 1987, t2: 1994, tone: 'gray' },
-            { bar: 'XML DBs', lane: 'alt', t: 2000, t2: 2006, tone: 'gray' },
-            { op: 'NoSQL', lane: 'alt', t: 2009, tone: 'orange' },
+            { op: 'Codd, 1970', lane: 'rel', t: 1970 },
+            { bar: 'dominant from the mid-1980s', lane: 'rel', t: 1985, t2: 2015, tone: 'blue' },
+            { bar: 'network, hierarchical', lane: 'alt', t: 1970, t2: 1984, tone: 'gray' },
+            { bar: 'object databases', lane: 'alt', t: 1988, t2: 1993, tone: 'gray' },
+            { bar: 'XML databases, niche', lane: 'alt', t: 2001, t2: 2008, tone: 'gray' },
+            { op: 'NoSQL meetup', lane: 'alt', t: 2009, tone: 'orange' },
           ],
         },
       },
@@ -109,16 +111,17 @@ export default {
       tag: 'problem',
       title: 'The birth of NoSQL',
       body: [
-        'In the 2010s <span class="term">NoSQL</span> is the latest attempt to overthrow relational dominance. The name refers to no particular technology: it was a catchy Twitter hashtag for a <b>2009 meetup</b> on open source, distributed, non-relational databases, later re-interpreted as <i>Not Only SQL</i>.',
-        'Four driving forces: a need for <b>greater scalability</b> (very large datasets or very high write throughput); a preference for <b>free and open source</b> software; <b>specialised query operations</b> poorly supported by the relational model; and frustration with <b>restrictive relational schemas</b>, wanting a more dynamic, expressive model.',
+        'The <span class="term">NoSQL</span> label caught on after a 2009 meetup about open source, distributed, non-relational databases. Later read as <i>Not Only SQL</i>, it groups systems with very different capabilities.',
+        'Four forces drove adoption. Some applications needed greater scalability than relational databases easily give: very large datasets, or very high write throughput. Many teams preferred free and open source software over commercial database products.',
+        'Some needed specialised query operations the relational model supports poorly. Others were frustrated with restrictive schemas and wanted a more dynamic, expressive model.',
       ],
       scene: {
         nodes: {
           tag: { kind: 'app', icon: 'Hash', x: 18, y: 8, label: '#NoSQL', sub: '2009 meetup hashtag', tone: 'orange', size: 'lg' },
-          scale: { kind: 'server', icon: 'Gauge', x: 2, y: 2, label: 'Scalability', sub: 'big data, high writes' },
-          oss: { kind: 'app', icon: 'Heart', x: 34, y: 2, label: 'Open source', sub: 'over commercial DBs' },
-          ops: { kind: 'app', icon: 'Search', x: 2, y: 15, label: 'Special queries', sub: 'not relational-friendly' },
-          dyn: { kind: 'doc', icon: 'Braces', x: 34, y: 15, label: 'Dynamic schema', sub: 'less restrictive' },
+          scale: { kind: 'server', icon: 'Gauge', x: 2, y: 2, label: 'Scalability', sub: 'very large data, high writes' },
+          oss: { kind: 'app', icon: 'Heart', x: 34, y: 2, label: 'Open source', sub: 'over commercial products' },
+          ops: { kind: 'app', icon: 'Search', x: 2, y: 15, label: 'Special queries', sub: 'poorly supported in SQL' },
+          dyn: { kind: 'doc', icon: 'Braces', x: 34, y: 15, label: 'Dynamic model', sub: 'less restrictive schema' },
         },
         links: { a: { from: 'scale', to: 'tag' }, b: { from: 'oss', to: 'tag' }, c: { from: 'ops', to: 'tag' }, d: { from: 'dyn', to: 'tag' } },
       },
@@ -128,8 +131,8 @@ export default {
       tag: 'solution',
       title: 'Polyglot persistence: relational alongside the rest',
       body: [
-        'Different applications have different requirements, and the best technology for one use case may differ from the best for another.',
-        'So relational databases will most likely keep being used <b>alongside</b> a broad variety of non-relational stores — an idea called <span class="term">polyglot persistence</span>.',
+        'An app might store orders in SQL, profiles in a document store and social links in a graph. Using different stores for different workloads is called <span class="term">polyglot persistence</span>.',
+        'Now ask what deleting an account involves. Each store needs a reliable way to learn about the deletion. A specialised query must be worth that extra coordination.',
       ],
       scene: {
         nodes: {
@@ -147,8 +150,8 @@ export default {
       tag: 'problem',
       title: 'The object-relational mismatch',
       body: [
-        'Most code is written in object-oriented languages. If data lives in relational tables, an awkward <b>translation layer</b> is needed between objects and tables, rows and columns — the <span class="term">impedance mismatch</span> (a term borrowed from electronics, where mismatched circuit impedances cause signal reflections).',
-        '<span class="term">ORM</span> frameworks such as ActiveRecord and Hibernate reduce the boilerplate of that layer, but they <b>cannot completely hide</b> the differences between the two models.',
+        'The application expects <b>user.positions</b> to be a list. The database returns rows, each carrying a user ID. Grouping the rows into lists is one example of the <span class="term">impedance mismatch</span> between objects and tables.',
+        'An <span class="term">ORM</span> (object-relational mapper) can assemble those objects for you. It still matters whether it fetches jobs for everyone at once or sends another query each time your loop touches a user’s positions.',
       ],
       scene: {
         nodes: {
@@ -170,8 +173,10 @@ export default {
       tag: 'case',
       title: 'Figure 2-1: a LinkedIn profile in a relational schema',
       body: [
-        'Bill Gates’ profile has a unique <code>user_id</code> (251). Fields that appear once per user — <code>first_name</code>, <code>last_name</code>, <code>summary</code> — are columns of <code>users</code>.',
-        'But people have several jobs, several periods of education and any number of contact details: a <b>one-to-many</b> relationship. The traditional normalised representation (pre SQL:1999) puts <code>positions</code>, <code>education</code> and <code>contact_info</code> in separate tables, each with a foreign key back to <code>users</code>.',
+        'Figure 2-1 is Bill Gates’ LinkedIn profile. The profile has a unique identifier, user_id 251. Fields that appear once per user, such as first_name and last_name, are columns on the users table.',
+        'region_id "us:91" and industry_id 131 point at the regions and industries tables. Those are many-to-one links, and the next lesson takes them up.',
+        'Most people have had more than one job, several periods of education, and any number of contact details. That is a <b>one-to-many</b> relationship: one user, many child rows. Before SQL:1999, the usual normalised form put positions, education, and contact_info in separate tables, each with a foreign key back to users.',
+        'Here we fetch the four tables separately by user ID. One SQL statement could join them instead. But joining all three child lists directly on user ID produces <b>2 jobs × 2 schools × 2 contacts = 8 rows</b> for this one user. Group each list first to avoid repeating every combination.',
       ],
       metrics: { queries: 4, tables: 4 },
       bad: ['queries'],
@@ -183,7 +188,7 @@ export default {
           e: { from: 'education.0', to: 'usersRow.0', curve: 0.35, dash: true },
           c: { from: 'contact.0', to: 'usersRow.0', curve: 0.4, dash: true },
         },
-        notes: [{ x: 30, y: 8, w: 10, text: 'Dashed = foreign key user_id → users', tone: 'gray' }],
+        notes: [{ x: 30, y: 8, w: 10, text: 'Dashed: user_id points at users.', tone: 'gray' }],
       },
     },
     {
@@ -191,15 +196,15 @@ export default {
       tag: 'technique',
       title: 'Three ways to store one-to-many data in SQL',
       body: [
-        '<b>1. Separate tables</b> with foreign keys — the normalised form of Figure 2-1.',
-        '<b>2. Structured / XML / JSON datatypes</b> (later SQL standards): multi-valued data inside one row, with querying and indexing inside it. Supported to varying degrees by Oracle, IBM DB2, MS SQL Server and PostgreSQL (which also has JSON and array extensions).',
-        '<b>3. Encode as a JSON or XML text column</b> and let the application interpret it. You typically <b>cannot query</b> values inside that column with the database.',
+        '<b>1. Separate tables</b> with foreign keys. That is the normalised form in Figure 2-1: positions, education, and contact_info each point back at users.',
+        '<b>2. Structured values.</b> Put the list in one row using a supported type such as XML or JSON. Depending on the engine and type, the database can query and index fields inside the list.',
+        '<b>3. Plain text.</b> Store an encoded list and let the app parse it. Without parsing support in the database, finding everyone who worked at Microsoft means reading and decoding profiles in the app.',
       ],
       scene: {
         nodes: {
           o1: { kind: 'table', x: 2, y: 6, label: '1 · Separate tables', sub: 'foreign keys', tone: 'blue' },
-          o2: { kind: 'doc', x: 18, y: 6, label: '2 · JSON/XML datatype', sub: 'queryable, indexable', tone: 'green' },
-          o3: { kind: 'file', x: 34, y: 6, label: '3 · Text blob column', sub: 'opaque to the DB', tone: 'gray', tags: [{ text: 'no queries inside', tone: 'red' }] },
+          o2: { kind: 'doc', x: 18, y: 6, label: '2 · Structured value', sub: 'query nested fields', tone: 'green' },
+          o3: { kind: 'file', x: 34, y: 6, label: '3 · Text column', sub: 'app parses the text', tone: 'gray' },
         },
       },
     },
@@ -208,16 +213,16 @@ export default {
       tag: 'solution',
       title: 'Example 2-1: the same profile as one JSON document',
       body: [
-        'For a mostly <b>self-contained</b> structure like a résumé, a JSON document is quite appropriate. Document databases such as MongoDB, RethinkDB, CouchDB and Espresso support this model; some developers feel it reduces the impedance mismatch.',
-        'It has better <span class="term">locality</span>: the relational version needs several queries (one per table by <code>user_id</code>) or a messy multi-way join; in JSON everything is in one place and <b>one query</b> suffices.',
+        'Now one document holds the jobs, education and contact details for user 251. Fetch it by ID and the lists already have the shape the page expects.',
+        'Storing data close to the other data you read with it improves <span class="term">locality</span>. A single query can still read many disk pages. And the document contains region and industry IDs, not the display names: those still need a lookup.',
       ],
-      callout: { kind: 'warn', text: 'JSON as an encoding has its own problems (Chapter 4), and “no schema” is debated as an advantage — see schema-on-read later in this chapter.' },
+      callout: { kind: 'warn', text: 'Chapter 4 covers problems with JSON as an encoding. A missing schema is often called an advantage. Schema-on-read, later in this chapter, is the careful version of that claim.' },
       metrics: { queries: 1, tables: 0 },
       good: ['queries'],
       scene: {
         nodes: { app: { kind: 'app', x: 0, y: 9, label: 'Profile page' } },
         groups: {
-          doc: { x: 12, y: 1, label: 'user 251 (one document)', dir: 'col', cw: 16, tone: 'green', cells: ['"first_name": "Bill"', '"last_name": "Gates"', '"region_id": "us:91"', '"industry_id": 131', '"positions": [ {…}, {…} ]', '"education": [ {…}, {…} ]', '"contact_info": { blog, twitter }'] },
+          doc: { x: 12, y: 1, label: 'user 251 (one document)', dir: 'col', cw: 16, tone: 'green', cells: ['"user_id": 251', '"first_name": "Bill"', '"region_id": "us:91"', '"industry_id": 131', '"positions": [ {…}, {…} ]', '"education": [ {…}, {…} ]', '"contact_info": { blog, twitter }'] },
         },
         links: { q: { from: 'app', to: 'doc', label: 'one query' } },
         flows: [{ link: 'q', kind: 'read', rate: 0.8, bounce: true }],
@@ -228,20 +233,24 @@ export default {
       tag: 'insight',
       title: 'Figure 2-2: one-to-many relationships form a tree',
       body: [
-        'The one-to-many relationships from a user to positions, education and contact info imply a <b>tree structure</b>, and the JSON representation makes the tree explicit.',
-        'Fetching the whole tree at once is exactly what a profile page does — that is where the document model shines.',
+        'The one-to-many links from the user to positions, education, and contact info imply a tree. The JSON representation makes that tree explicit. Figure 2-2 draws it.',
+        'A profile page reads the whole tree at once. That access pattern is where the document model fits. The relational schema has shredded the same tree across child tables.',
       ],
       scene: {
         nodes: {
           user: { kind: 'user', x: 18, y: 1, label: 'user 251', sub: 'first, last, summary', tone: 'green' },
-          pos: { kind: 'doc', icon: 'ListTree', x: 6, y: 9, label: 'positions' },
-          edu: { kind: 'doc', icon: 'ListTree', x: 30, y: 9, label: 'education' },
-          j1: { kind: 'doc', x: 0, y: 17, label: 'job 1', sub: 'title, org', size: 'sm' },
-          j2: { kind: 'doc', x: 10, y: 17, label: 'job 2', sub: 'title, org', size: 'sm' },
-          e1: { kind: 'doc', x: 26, y: 17, label: 'edu 1', sub: 'school, start, end', size: 'sm' },
-          e2: { kind: 'doc', x: 37, y: 17, label: 'edu 2', sub: 'school, start, end', size: 'sm' },
+          pos: { kind: 'doc', icon: 'ListTree', x: 4, y: 8, label: 'positions' },
+          contact: { kind: 'doc', icon: 'ListTree', x: 18, y: 8, label: 'contact info' },
+          edu: { kind: 'doc', icon: 'ListTree', x: 32, y: 8, label: 'education' },
+          j1: { kind: 'doc', x: 0, y: 15, label: 'job 1', sub: 'title, org', size: 'sm' },
+          j2: { kind: 'doc', x: 8, y: 15, label: 'job 2', sub: 'title, org', size: 'sm' },
+          e1: { kind: 'doc', x: 26, y: 15, label: 'edu 1', sub: 'school, years', size: 'sm' },
+          e2: { kind: 'doc', x: 36, y: 15, label: 'edu 2', sub: 'school, years', size: 'sm' },
         },
-        links: { a: { from: 'user', to: 'pos' }, b: { from: 'user', to: 'edu' }, c: { from: 'pos', to: 'j1' }, d: { from: 'pos', to: 'j2' }, e: { from: 'edu', to: 'e1' }, f: { from: 'edu', to: 'e2' } },
+        links: {
+          a: { from: 'user', to: 'pos' }, b: { from: 'user', to: 'contact' }, c: { from: 'user', to: 'edu' },
+          d: { from: 'pos', to: 'j1' }, e: { from: 'pos', to: 'j2' }, f: { from: 'edu', to: 'e1' }, g: { from: 'edu', to: 'e2' },
+        },
       },
     },
     {
@@ -249,28 +258,28 @@ export default {
       tag: 'recap',
       title: 'Recap: tables vs. a document for the résumé',
       body: [
-        'Relational databases have dominated for decades and generalised far beyond their business-processing roots. NoSQL arose from scalability, open-source, query and schema-flexibility needs — and will likely coexist with SQL (polyglot persistence).',
-        'For self-contained, tree-shaped data like a résumé, a document avoids the impedance mismatch and gives locality; but, as the next lesson shows, things change once data refers to other data.',
+        'For the profile page, fetching one nested tree saves assembly work. For an employer search, an indexed positions table or an index on a nested employer field can avoid scanning profiles.',
+        'The comparison counts only the profile tree. Both designs still have to resolve shared IDs to display names.',
       ],
       compare: {
         head: ['', 'Relational (Figure 2-1)', 'Document (Example 2-1)'],
         rows: [
-          ['One-to-many data', 'Child tables + foreign keys', 'Nested arrays in the document'],
-          ['Load a profile', 'Several queries or a multi-way join', 'One query'],
-          ['Mismatch with objects', 'Needs an ORM translation layer', 'Closer to app data structures'],
-          ['Query inside', 'Full SQL', 'Depends on DB (blob columns: no)'],
+          ['One-to-many data', 'Child tables and foreign keys', 'Nested lists in the document'],
+          ['Load the tree', 'Four queries here, or one with joins', 'One document query'],
+          ['Build the lists', 'Group rows in SQL, app code or an ORM', 'Already nested'],
+          ['Find an employer', 'Query the positions table', 'Query nested fields if supported'],
         ],
       },
-      metrics: { queries: '1 vs 4', tables: '0 vs 4' },
+      metrics: { queries: '4 vs 1', tables: '4 vs 0' },
       quiz: {
         q: 'Why does the JSON résumé have better locality than Figure 2-1?',
-        options: ['All of the profile is stored in one place, so one query fetches it', 'JSON is a binary format and smaller on disk', 'Document databases always have more indexes'],
+        options: ['The lists usually read together are stored together', 'JSON is a binary format and smaller on disk', 'Document databases always have more indexes'],
         answer: 0,
-        explain: 'In the relational schema the profile is spread across users, positions, education and contact_info, requiring multiple queries or a join. The document keeps the whole tree together.',
+        explain: 'In the relational schema the profile is spread across users, positions, education, and contact_info. Fetching it takes several queries or a multi-way join. The JSON document keeps that tree in one place, so one query is enough.',
       },
       scene: {
         nodes: {
-          relFig: { kind: 'table', x: 4, y: 6, label: 'Figure 2-1', sub: '4 tables, joins', tone: 'blue' },
+          relFig: { kind: 'table', x: 4, y: 6, label: 'Figure 2-1', sub: '4 tables for the tree', tone: 'blue' },
           docFig: { kind: 'doc', x: 30, y: 6, label: 'Example 2-1', sub: '1 document', tone: 'green' },
         },
         links: { s: { from: 'relFig', to: 'docFig', label: 'same résumé', dash: true, heads: 'both' } },

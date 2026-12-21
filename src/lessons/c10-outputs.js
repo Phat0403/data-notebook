@@ -11,10 +11,10 @@ export default {
   covers: ['The output of batch workflows', 'Comparing MapReduce to distributed databases'],
   legend: ['write', 'read'],
   metrics: [
-    { id: 'jobs', label: 'Jobs to build a search index', icon: 'Workflow' },
+    { id: 'jobs', label: 'Index jobs (upper estimate)', icon: 'Workflow' },
   ],
   goals: [
-    { text: 'Batch output is neither OLTP nor an analytic report', step: 1 },
+    { text: 'Batch output can be a dataset served by another system', step: 1 },
     { text: 'Search indexes built by a MapReduce workflow', step: 2 },
     { text: 'Key-value stores as read-only batch output, built as files not writes', step: 3 },
     { text: 'The philosophy: immutability makes buggy code recoverable', step: 4 },
@@ -22,16 +22,17 @@ export default {
   ],
   steps: [
     {
-      short: 'Neither OLTP',
+      short: 'Who reads it?',
       tag: 'setup',
       title: 'What is a batch job’s output, anyway?',
       body: [
-        'OLTP queries look up a few records by key to show a user. Analytic (OLAP) queries scan widely and produce a report: a chart, a top-10 list, a breakdown. Batch processing is closer to analytics — it scans large inputs — but a MapReduce workflow is not the same as an analytic SQL query, and its output is usually not a human-facing report.',
-        'Instead, batch jobs typically build something another system will serve: a search index, or a database of precomputed results.',
+        'The home page needs ten recommendations for user 104. Should the web server scan yesterday’s clicks while the user waits?',
+        'Build recommendations in a batch job and store the results by user ID. The website now needs one indexed lookup. The scan happens offline, at the cost of serving suggestions that may be a day old.',
+        'A batch job can also produce a report. The difference here is the reader: a person can interpret a chart, but a serving system needs a dataset laid out for its queries.',
       ],
       scene: {
         nodes: {
-          oltp: { kind: 'db', x: 0, y: 0, label: 'OLTP', sub: 'a few records' },
+          oltp: { kind: 'db', x: 0, y: 0, label: 'OLTP', sub: 'a few records by key' },
           olap: { kind: 'chart', x: 14, y: 0, label: 'OLAP report', sub: 'for a human' },
           batch: { kind: 'batch', x: 28, y: 0, label: 'Batch job', sub: 'builds an artifact' },
         },
@@ -43,8 +44,11 @@ export default {
       tag: 'case',
       title: 'Case: building a search index',
       body: [
-        'Google originally built its search index with a workflow of <b>5–10 MapReduce jobs</b>. A full-text index (recall Lucene’s term dictionary + postings list, Chapter 3) is immutable once built: mappers partition the documents, each reducer builds the index for its partition, and index files land in HDFS.',
-        'Since querying by keyword is read-only, these partitions are perfect batch output. To handle updates, either re-run the whole workflow and swap index files wholesale (simple, but wasteful for small changes), or build indexes incrementally the way Lucene merges segment files in the background (covered more in Chapter 11).',
+        'Documents 7 and 42 both mention “volcano”. An inverted index lets a search server find the term in a dictionary and read its <b>postings list</b> of document IDs instead of scanning every document for each query.',
+        'Partition by document and each reducer can build its own index files independently. If documents 7 and 42 land on different shards, each shard has only part of the answer. The search service must query both and combine the results.',
+        'Google’s early indexing workflow used five to ten MapReduce jobs. Once built, immutable index files could serve many queries without rerunning those jobs.',
+        'If the documents change, one option is to rerun the whole workflow and replace the previous index files wholesale. That is easy to reason about — documents in, indexes out — and it is expensive when only a few documents changed.',
+        'The other option is to build the index incrementally. Lucene writes new segment files and merges them in the background. Chapter 11 goes further on that kind of processing.',
       ],
       metrics: { jobs: 10 },
       scene: {
@@ -62,8 +66,10 @@ export default {
       tag: 'case',
       title: 'Case: a read-only key-value store, not a live write',
       body: [
-        'Machine-learning outputs — spam classifiers, recommendation systems — need to be queried (by user ID, product ID) from a web application separate from Hadoop. Writing to that live database one record at a time from inside mappers/reducers is tempting but a <b>bad idea</b>: per-record network writes are far slower than batch throughput, many parallel tasks can overwhelm the database, and MapReduce’s all-or-nothing output guarantee breaks once a job has external side effects (partial or speculative-execution writes become visible).',
-        'The better approach: build a brand-new database <i>as files</i> inside the job, written to HDFS like a search index, then bulk-load those immutable files into read-only servers. <b>Voldemort, Terrapin, ElephantDB, HBase bulk loading</b> all support this. Since the files are read-only, there is no need for a WAL. Voldemort serves old files while new ones copy in, then atomically switches — and can switch back if anything goes wrong.',
+        'A reducer updates user 104’s recommendations in the live database, then crashes before reporting success. A retry writes again. Even an overwrite that handles duplicates leaves readers seeing a mix of old and new users if the job fails.',
+        'The framework can accept output from <b>one successful attempt per task</b> and discard other attempts. That is a guarantee about committed files, not how many times code runs. It cannot retract an external database write. Parallel per-row requests also compete with website traffic.',
+        'Instead, build immutable files keyed by user ID in a fresh HDFS directory. Publish only a complete, validated version. Sorting by key already does much of the work of building a lookup index.',
+        'In Voldemort, a server keeps reading the old version while copying the new files to local disk. It switches versions atomically and can switch back. That switch is local to the server, not a simultaneous change across every replica.',
       ],
       scene: {
         nodes: {
@@ -81,8 +87,9 @@ export default {
       tag: 'insight',
       title: 'Immutable in, replaced out: human fault tolerance',
       body: [
-        'Batch output follows the same Unix philosophy as the chapter started with: read input unchanged, fully replace previous output, no other side effects. Consequences: roll back buggy code and simply re-run the job to get correct output again — unlike a live read/write database, where rolling back the code does not undo bad writes already made. This has been called <span class="term">human fault tolerance</span>.',
-        'That reversibility lets feature development move faster. A failed task is just retried on the same immutable input. The same input files can feed monitoring jobs that sanity-check output against a previous run. And like Unix, logic (the job) stays separate from wiring (which directories to read/write), letting different teams own different parts.',
+        'Yesterday’s deployment assigned the same recommendations to every user. Rolling back code stops new bad writes but does not repair data already served.',
+        'Keep the last good output so you can switch back immediately. Then rebuild from the original input snapshot using corrected code. Compare coverage and sample several users before promoting the replacement.',
+        'This is <span class="term">human fault tolerance</span>: recover from a programming error, not just a crashed worker. Rerunning against a live, changing table would make it harder to isolate the bug.',
       ],
       scene: {
         nodes: {
@@ -99,8 +106,12 @@ export default {
       tag: 'tradeoff',
       title: 'Hadoop vs. MPP databases: diversity of storage',
       body: [
-        'Databases, Hadoop and operating systems are all, at core, systems for storing and processing data. Hadoop is like a distributed Unix: HDFS is the filesystem, MapReduce a quirky process that always sorts between map and reduce. <span class="term">MPP databases</span> (Gamma, Teradata, Tandem NonStop SQL) pioneered the same parallel-join algorithms over a decade before MapReduce, but focus narrowly on parallel SQL analytics.',
-        'MPP databases require careful up-front modeling before import. HDFS stores arbitrary byte sequences — images, sensor data, feature vectors, anything — enabling <b>schema-on-read</b>: dump data fast (the “sushi principle” — raw data is better), and let consumers decide its structure later. This is the basis of the <span class="term">data lake</span> idea, often feeding ETL into an MPP warehouse downstream.',
+        'Databases, Hadoop, and operating systems all store data and let you process it. Hadoop is like a distributed Unix: HDFS is the filesystem, and MapReduce is a quirky process that always runs a sort between map and reduce.',
+        'The parallel joins in the previous lessons were not new. <span class="term">MPP databases</span> (massively parallel processing) had them more than a decade before the MapReduce paper. Gamma, Teradata, and Tandem NonStop SQL were the pioneers.',
+        'They focus on parallel analytic SQL, while MapReduce plus a distributed filesystem is closer to a general-purpose operating system that can run arbitrary programs.',
+        'An MPP database wants the data and the queries modeled before import into its own storage format. A file in HDFS is just a sequence of bytes: database records, or images, videos, sensor readings, sparse matrices, feature vectors, or genome sequences. You can dump data in raw form and decide how to read it later.',
+        'That is <b>schema-on-read</b>: the consumer interprets the bytes, not the producer. Collecting raw data in one place, and designing the schema afterwards, is sometimes called a <span class="term">data lake</span> or an enterprise data hub.',
+        'Keeping the original files lets you correct a parsing bug and reprocess them. The tradeoff is that readers must agree on what the fields mean. A cleanup job can enforce those meanings once and load the resulting tables into a warehouse.',
       ],
       scene: {
         nodes: {
@@ -108,7 +119,7 @@ export default {
           hdfs: { kind: 'disk', x: 18, y: 0, label: 'HDFS', sub: 'schema on read' },
         },
         groups: {
-          raw: { x: 18, y: 8, label: 'raw dump', dir: 'col', cw: 14, cells: ['images', 'logs', 'sensor data', 'feature vectors'] },
+          raw: { x: 18, y: 8, label: 'raw dump', dir: 'col', cw: 14, cells: ['images, videos', 'sensor readings', 'feature vectors', 'genome sequences'] },
         },
         links: { a: { from: 'hdfs', to: 'raw' } },
       },
@@ -118,37 +129,44 @@ export default {
       tag: 'tradeoff',
       title: 'Processing diversity, and designing for frequent faults',
       body: [
-        'SQL is elegant for business intelligence, but machine learning, text relevance ranking, image analysis, need arbitrary code — MapReduce’s big contribution. Having both SQL (Hive) and MapReduce was not even enough: Spark, Flink, and others followed, all sharing one HDFS cluster, alongside HBase (OLTP) and Impala (MPP-style) — no need to copy data between specialized systems.',
-        'Fault handling differs too: an MPP database usually aborts and retries the whole query on node failure, fine since queries run seconds to minutes and keep data in memory (hash joins). MapReduce retries at individual-task granularity and writes eagerly to disk — because at Google, low-priority batch tasks on mixed-use clusters face roughly a <b>5% chance per hour</b> of being preempted for a higher-priority process, over 10× the rate of actual hardware failure. A 100-task, 10-minute-each job then has >50% odds some task gets killed before finishing.',
+        'A short dashboard query fails after two seconds. A batch job loses one worker after two hours. Would you restart both from scratch?',
+        'In the traditional MPP systems compared here, restarting a short query avoids the overhead of saving intermediate results. MapReduce can retry individual tasks instead, including tasks that must regenerate lost local shuffle files. More disk I/O during normal operation buys less repeated work after failure.',
+        'Failures need not mean broken hardware. In the Google cluster described on p. 406, a higher-priority service could reclaim a batch worker’s resources. This is <b>preemption</b>. An hour-long task had about a 5% risk of interruption there.',
+        'Assuming independent tasks and constant risk over time, 100 ten-minute tasks give about a 57.5% chance of at least one interruption. That makes task-level recovery useful even on reliable machines.',
+        'Storage and execution are separate choices. Hive can run SQL over files also processed by custom batch code. Other engines, such as Impala, can use HDFS without running MapReduce.',
       ],
       scene: {
         nodes: {
           mppj: { kind: 'worker', x: 0, y: 0, label: 'MPP query', sub: 'abort + retry whole' },
-          mrj: { kind: 'worker', x: 18, y: 0, label: 'MR task', sub: 'retry just this task' },
-          pre: { kind: 'ops', x: 36, y: 0, label: 'Preemption', sub: '~5%/hr @ Google', state: 'hot' },
+          mrj: { kind: 'worker', x: 16, y: 0, label: 'MR task', sub: 'retry just this task' },
+          pre: { kind: 'ops', x: 32, y: 0, label: 'Preemption', sub: '5% if it runs an hour', state: 'hot' },
         },
         links: { a: { from: 'pre', to: 'mrj', dash: true } },
+        notes: [{ x: 0, y: 8, w: 34, text: '100 tasks × 10 minutes: greater than 50% chance one task is killed.' }],
       },
     },
     {
       short: 'Recap',
       tag: 'recap',
       title: 'Recap: outputs, and Hadoop vs. MPP',
-      body: ['Batch jobs output immutable artifacts — indexes, read-only stores — never live writes; that discipline gives human fault tolerance. Hadoop trades MPP’s tight schema and in-memory speed for raw storage flexibility, processing diversity, and tolerance of frequent preemption.'],
+      body: [
+        'Batch jobs write immutable artifacts — search indexes, read-only stores built as files — and replace the previous output wholesale. That is what makes a bad run reversible.',
+        'Traditional MPP systems optimize short analytical queries. MapReduce trades extra I/O for the ability to retry parts of long jobs.',
+      ],
       compare: {
         head: ['', 'MPP database', 'Hadoop (HDFS + MapReduce)'],
         rows: [
-          ['Storage', 'Schema up front', 'Any bytes, schema-on-read'],
-          ['Processing', 'SQL only', 'SQL, arbitrary code, many engines'],
-          ['On node failure', 'Abort + retry whole query', 'Retry failed task only'],
-          ['Memory use', 'Favors in-memory (hash joins)', 'Eager disk writes'],
+          ['Storage', 'Schema and queries modeled up front', 'Any bytes, schema-on-read'],
+          ['Processing', 'Parallel analytic SQL', 'Arbitrary code, plus other engines on HDFS'],
+          ['On node failure', 'Often restart query', 'Retry affected tasks'],
+          ['Memory use', 'Keep data in memory (hash joins)', 'Eager writes to disk'],
         ],
       },
       quiz: {
         q: 'Why is writing directly from a reducer to a live production database usually a bad idea?',
         options: ['It breaks MapReduce’s all-or-nothing output guarantee and can overwhelm the database with parallel writes', 'MapReduce cannot open network connections', 'Reducers are not allowed to run user code'],
         answer: 0,
-        explain: 'Per-record network writes are slow, many concurrent tasks can overload the database, and external side effects escape the clean “discard failed/partial output” semantics MapReduce otherwise gives you.',
+        explain: 'Parallel writes can crowd out reads. The framework can discard a failed attempt’s files, but cannot undo a database update already visible to users.',
       },
       scene: {
         nodes: {

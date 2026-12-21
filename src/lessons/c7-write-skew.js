@@ -26,7 +26,7 @@ export default {
       tag: 'problem',
       title: 'Figure 7-8: two doctors, one rule, zero doctors left',
       body: [
-        'A hospital rule: at least one doctor must stay on call per shift. Alice and Bob are both on call and both feel unwell, so both check “are ≥2 of us on call?”, each see <b>2</b>, and each goes off-call.',
+        'A hospital needs at least one doctor on call. Alice and Bob are the only two on duty. Each asks to leave. Each transaction counts two doctors, so each decides it is safe to leave.',
         'Both run under snapshot isolation, both see the pre-change count of 2, both commit — and now <b>zero</b> doctors are on call. The requirement is violated even though each transaction looked correct in isolation.',
       ],
       metrics: { oncall: 0 },
@@ -36,14 +36,15 @@ export default {
           w: 50, span: [0, 10],
           lanes: [{ id: 'alice', label: 'Alice', kind: 'user', tone: 'blue' }, { id: 'tbl', label: 'doctors table', kind: 'table' }, { id: 'bob', label: 'Bob', kind: 'user', tone: 'orange' }],
           items: [
-            { msg: 'count on_call', lane: 'alice', to: 'tbl', t: 0.1, t2: 0.8 },
-            { msg: '2', lane: 'tbl', to: 'alice', t: 1.7, t2: 2.4, tone: 'green' },
-            { msg: 'count on_call', lane: 'bob', to: 'tbl', t: 0.1, t2: 0.8 },
-            { msg: '2', lane: 'tbl', to: 'bob', t: 1.7, t2: 2.4, tone: 'green' },
-            { msg: 'Alice off_call', lane: 'alice', to: 'tbl', t: 3.4, t2: 4.1 },
-            { msg: 'Bob off_call', lane: 'bob', to: 'tbl', t: 3.4, t2: 4.1 },
-            { op: 'commit both', lane: 'tbl', t: 5, tone: 'violet' },
-            { op: '0 doctors on call!', lane: 'tbl', t: 8, tone: 'red' },
+            { msg: 'count on_call', lane: 'alice', to: 'tbl', t: 0.2, t2: 0.9 },
+            { msg: '2', lane: 'tbl', to: 'alice', t: 1.3, t2: 2.0, tone: 'green' },
+            { msg: 'count on_call', lane: 'bob', to: 'tbl', t: 2.4, t2: 3.1 },
+            { msg: '2', lane: 'tbl', to: 'bob', t: 3.5, t2: 4.2, tone: 'green' },
+            { msg: 'Alice off', lane: 'alice', to: 'tbl', t: 4.8, t2: 5.5 },
+            { op: 'commit', lane: 'alice', t: 6.2, tone: 'blue' },
+            { msg: 'Bob off', lane: 'bob', to: 'tbl', t: 6.8, t2: 7.5 },
+            { op: 'commit', lane: 'bob', t: 8.2, tone: 'orange' },
+            { op: '0 on call', lane: 'tbl', t: 9.2, tone: 'red' },
           ],
         },
       },
@@ -53,17 +54,17 @@ export default {
       tag: 'insight',
       title: 'Why this isn’t a dirty write or a lost update',
       body: [
-        'This is called <span class="term">write skew</span>: it is <i>not</i> a dirty write (each writes a different row — Alice’s own record vs. Bob’s own record) and <i>not</i> a lost update (no write clobbers another). Run sequentially, the second doctor would have been blocked; only the concurrency makes it a bug.',
-        'Think of write skew as a generalization of lost update: both transactions read the same objects, then each updates <i>some</i> of them (possibly different objects per transaction). When they update the <i>same</i> object, you get the familiar dirty write / lost update instead.',
-        'Unfortunately the usual fixes are weaker here: atomic single-object ops don’t help (multiple objects are involved), and the automatic lost-update detection in PostgreSQL repeatable read, Oracle serializable or SQL Server snapshot isolation does <b>not</b> catch write skew. Multi-object constraints could help, but most databases don’t support them directly. The best fallback short of true serializability is to <code>SELECT … FOR UPDATE</code> the rows the decision depends on.',
+        'This is <span class="term">write skew</span>. Alice and Bob both read both rows, but Alice writes only her own row and Bob writes only his. Neither overwrites the other’s work. Both updates survive.',
+        'Try either serial order. If Alice leaves first, Bob must count one doctor and stay. Reverse the order and Alice must stay. No serial order explains zero doctors.',
+        'A same-row conflict check cannot catch this. Either use serializable transactions or lock <b>all</b> on-call rows for the shift with <code>SELECT … FOR UPDATE</code> before counting them. Count the locked rows in the app, then decide and write in that transaction. Retry if it aborts.',
       ],
       metrics: { oncall: 0 },
       bad: ['oncall'],
       scene: {
         groups: {
           compare: { x: 0, y: 1, cw: 14, ch: 2.6, dir: 'col', gap: 0.4, label: 'Same object vs. different objects', cells: [
-            { t: 'Same object → dirty write / lost update', tone: 'amber' },
-            { t: 'Different objects → write skew', tone: 'red', mark: 'hit' },
+            { t: 'Same row: possible overwrite', tone: 'amber' },
+            { t: 'Shared rule: possible write skew', tone: 'red', mark: 'hit' },
           ] },
         },
       },
@@ -85,10 +86,10 @@ export default {
             { t: 'Room booking: check overlap → insert', tone: 'violet' },
             { t: 'Game move: check rules → update position', tone: 'violet' },
             { t: 'Username: check free → create', tone: 'green', mark: 'hit' },
-            { t: 'Spending: check balance ≥ 0 → insert spend', tone: 'red' },
+            { t: 'Spending: insert → check balance ≥ 0', tone: 'red' },
           ] },
         },
-        notes: [{ x: 17, y: 4, w: 10, text: 'Unique constraint fixes usernames; the rest need serializable isolation or a lock.', tone: 'green' }],
+        notes: [{ x: 17, y: 4, w: 10, text: 'For usernames, let a unique constraint arbitrate concurrent claims.', tone: 'green' }],
       },
     },
     {
@@ -96,8 +97,8 @@ export default {
       tag: 'insight',
       title: 'The recurring shape of these bugs',
       body: [
-        'All of these follow the same steps: (1) a <code>SELECT</code> checks whether some condition holds by matching rows; (2) the app decides whether to proceed based on the result; (3) if yes, it writes and commits; (4) re-running the same <code>SELECT</code> now would return a <b>different</b> result, because step 3’s write changed the matching rows.',
-        'In the doctors example, the modified row (Alice’s) was one of the rows the <code>SELECT</code> returned, so locking those rows with <code>FOR UPDATE</code> works. The other examples are different: they check for the <i>absence</i> of matching rows, and the write <i>adds</i> one. With zero matching rows, there is nothing for <code>FOR UPDATE</code> to lock.',
+        'A <code>SELECT</code> checks a condition by matching rows, and the application decides from that result. If it proceeds, it writes and commits. The same <code>SELECT</code> would now match a different set of rows, because that write changed the result.',
+        'For doctors, we can lock every row that counted toward the decision. For bookings, the decision depends on an <i>empty</i> result. Even a nonempty ledger can have the same problem: locking existing entries does not lock the next spend.',
       ],
       metrics: { oncall: '—' },
       scene: {
@@ -116,8 +117,8 @@ export default {
       tag: 'problem',
       title: 'Phantoms: locking what doesn’t exist yet',
       body: [
-        'When one transaction’s write changes the result of another transaction’s search query, that effect is called a <span class="term">phantom</span>. Snapshot isolation avoids phantoms for read-only queries — but in read-write transactions like the ones above, phantoms are exactly what produces write skew.',
-        'The crux: you cannot lock a row that doesn’t exist yet. A booking for noon–1pm that hasn’t been inserted is invisible to <code>SELECT … FOR UPDATE</code> until it’s too late.',
+        'A <span class="term">phantom</span> is a change in which rows satisfy a search condition. A snapshot hides concurrent inserts even if you repeat the query. It does not reserve the empty time slot: both bookers can still act on the same empty result.',
+        'A lock on returned rows alone cannot protect a gap. A serializable engine can instead protect the search condition itself or track writes that would have changed its result.',
       ],
       metrics: { oncall: '—' },
       scene: {
@@ -134,8 +135,8 @@ export default {
       tag: 'technique',
       title: 'Materializing conflicts',
       body: [
-        'If the problem is "no row exists to lock," you can artificially create one. For room bookings: pre-generate a row for every (room, 15-minute slot) combination for the next six months. A booking transaction then locks the relevant rows with <code>FOR UPDATE</code> <i>before</i> checking for overlaps and inserting — turning the phantom into an ordinary lock conflict.',
-        'This technique, <span class="term">materializing conflicts</span>, is hard to get right and lets concurrency-control plumbing leak into the data model. The book treats it as a last resort, preferring serializable isolation wherever possible.',
+        'Create a row per room and 15-minute slot in advance. At read committed with per-statement snapshots, lock all covered slots in time order with <code>FOR UPDATE</code>. Then check overlaps in a <b>new statement</b> and insert if free. Hold the locks through commit.',
+        'This is <span class="term">materializing conflicts</span>. Every booking path must lock the same slots. With a fixed transaction snapshot, waiting on an unchanged lock row does not refresh the view. Instead, update shared slot rows to force a write conflict with retry, or use serializable isolation.',
       ],
       metrics: { oncall: '—' },
       scene: {
@@ -163,7 +164,7 @@ export default {
         ],
       },
       quiz: {
-        q: 'Why can’t SELECT … FOR UPDATE prevent the meeting-room double-booking on its own?',
+        q: 'Why can’t SELECT … FOR UPDATE prevent the meeting-room double-booking if it locks only rows returned by the overlap query?',
         options: [
           'FOR UPDATE only works on primary keys',
           'The initial query finds zero matching rows, so there is nothing to attach a lock to',
@@ -171,7 +172,7 @@ export default {
           'The booking table has no indexes',
         ],
         answer: 1,
-        explain: 'The check looks for overlapping bookings and finds none — a phantom. With no matching rows, FOR UPDATE has nothing to lock, so a concurrent transaction can insert a conflicting booking.',
+        explain: 'The check looks for overlapping bookings and finds none. A concurrent insert would change that result. With no matching rows, FOR UPDATE has nothing to lock, so a concurrent transaction can insert a conflicting booking.',
       },
       scene: {
         nodes: {

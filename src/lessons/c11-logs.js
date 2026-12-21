@@ -26,16 +26,16 @@ export default {
     {
       short: 'Transient vs. durable',
       tag: 'setup',
-      title: 'Messaging is transient; databases are durable',
+      title: 'Can a new consumer read yesterday’s orders?',
       body: [
-        'A packet on the network leaves no permanent trace; even brokers that write messages to disk delete them again once delivered, since they are built around a <b>transient</b> messaging mindset.',
-        'Databases and files take the opposite approach: everything written is expected to stay, until someone explicitly deletes it. This affects derived data: a batch job can be rerun any number of times because its read-only input is never damaged — but AMQP/JMS consumption is <b>destructive</b>, so rerunning a consumer does not reproduce the same result.',
-        'Can we combine durable storage with low-latency notification? That is the idea of a <span class="term">log-based message broker</span>.',
+        'A bug undercounted orders yesterday. The queue survived a broker restart, but workers already acknowledged every order. Can you rerun the fixed code?',
+        'A traditional work queue removes acknowledged messages. <b>Durability</b> protects pending work from a crash; it does not promise a history of completed work.',
+        'A <span class="term">log-based message broker</span> keeps records independently of who has read them. A second reader can process yesterday’s orders if the log still retains them.',
       ],
       metrics: { off: null, disk: null, buffer: null },
       scene: {
         nodes: {
-          mb: { kind: 'queue', x: 2, y: 6, label: 'AMQP/JMS broker', sub: 'delivered → deleted' },
+          mb: { kind: 'queue', x: 2, y: 6, label: 'Work queue', sub: 'ack → remove' },
           lb: { kind: 'log', x: 24, y: 6, label: 'Log-based broker', sub: 'append-only, kept on disk' },
         },
         groups: {
@@ -49,25 +49,26 @@ export default {
       tag: 'technique',
       title: 'A partitioned, append-only log',
       body: [
-        'A <span class="term">log</span> is simply an append-only sequence of records on disk — the same idea behind storage engines, write-ahead logs (Chapter 3) and replication logs (Chapter 5). A producer appends; a consumer reads sequentially, waiting (like <code>tail -f</code>) when it hits the end.',
-        'To scale past one disk, the log is <span class="term">partitioned</span> (Chapter 6): each partition can live on a different machine, and several partitions form a <span class="term">topic</span>. Within a partition the broker assigns a monotonically increasing <span class="term">offset</span> to every message, so messages in one partition are totally ordered — but there is no ordering guarantee across partitions.',
-        '<b>Apache Kafka</b>, Amazon Kinesis Streams and Twitter’s DistributedLog all work this way, reaching millions of messages/second by partitioning across machines and replicating for fault tolerance.',
+        'A <span class="term">log</span> is an append-only sequence of records on disk. Storage engines and write-ahead logs (Chapter 3) and replication logs (Chapter 5) use the same idea. A producer appends a message. A consumer reads the log in order. At the end it waits for a notification that something new was appended, the way <code>tail -f</code> watches a file.',
+        'To go past one disk’s throughput, <span class="term">partition</span> the log (Chapter 6). Different partitions can live on different machines. A <span class="term">topic</span> is several partitions grouped together.',
+        'Inside one partition the broker gives every message a monotonically increasing sequence number, the <span class="term">offset</span>. That partition is totally ordered. There is no ordering guarantee across partitions.',
+        '<b>Apache Kafka</b>, Amazon Kinesis Streams, and Twitter’s DistributedLog work this way. They write every message to disk and still reach millions of messages per second, by partitioning across machines and replicating for fault tolerance.',
       ],
-      callout: { kind: 'book', text: 'Figure 11-3: partitions 0 and 1 of topic B hold offsets 1–8 and 1–10; a consumer group tracks offset 4 on B.0 and offset 5 on B.1.' },
-      metrics: { off: 4, disk: '6 TB @ 150 MB/s', buffer: '?' },
+      callout: { kind: 'book', text: 'Figure 11-3: topic B partition 0 holds offsets 1–4 (consumer offset 4); partition 1 holds 1–7 (offset 5); partition 2 holds 1–12 (offset 9).' },
+      metrics: { off: 4 },
       scene: {
         nodes: {
           p1: { kind: 'app', x: 0, y: 1, label: 'Producer' },
-          p2: { kind: 'app', x: 0, y: 13, label: 'Producer' },
+          p2: { kind: 'app', x: 0, y: 8, label: 'Producer' },
         },
         groups: {
-          part0: { x: 12, y: 0, label: 'Topic B · partition 0', cells: ['1', '2', '3', '4', { t: '5', mark: 'new' }, '6', '7'], cw: 2.2, tone: 'orange' },
-          part1: { x: 12, y: 6, label: 'Topic B · partition 1', cells: ['1', '2', '3', '4', '5', { t: '6', mark: 'new' }, '7', '8', '9'], cw: 2.2, tone: 'orange' },
-          part2: { x: 12, y: 12, label: 'Topic B · partition 2', cells: ['1', '2', '3', '4', '5', '6', '7', { t: '8', mark: 'new' }, '9'], cw: 2.2, tone: 'orange' },
+          part0: { x: 12, y: 0, label: 'Topic B · partition 0', cells: ['1', '2', '3', { t: '4', mark: 'new' }], cw: 2.2, tone: 'orange' },
+          part1: { x: 12, y: 5, label: 'Topic B · partition 1', cells: ['1', '2', '3', '4', { t: '5', mark: 'new' }, '6', '7'], cw: 2.2, tone: 'orange' },
+          part2: { x: 12, y: 10, label: 'Topic B · partition 2', cells: ['1', '2', '3', '4', '5', '6', '7', '8', { t: '9', mark: 'new' }, '10', '11', '12'], cw: 1.7, tone: 'orange' },
         },
         links: { a: { from: 'p1', to: 'part0.0' }, b: { from: 'p2', to: 'part1.0' } },
         flows: [{ link: 'a', kind: 'write', rate: 1 }, { link: 'b', kind: 'write', rate: 1 }],
-        notes: [{ x: 32, y: 6, w: 8, text: 'Total order within a partition, none across partitions' }],
+        notes: [{ x: 0, y: 14.5, w: 22, text: 'Order holds inside one partition only' }],
       },
     },
     {
@@ -75,9 +76,9 @@ export default {
       tag: 'technique',
       title: 'Fan-out is trivial; load balancing moves to partitions',
       body: [
-        'Fan-out falls out for free: several consumers can each read the log independently without affecting one another. For load balancing, the broker assigns <b>entire partitions</b> to nodes in a consumer group, rather than individual messages; each node then reads its partitions sequentially, single-threaded.',
-        'Two downsides follow: the number of nodes sharing the work is capped at the number of partitions (one partition → one node), and a slow message holds up every later message in its partition — <span class="term">head-of-line blocking</span>.',
-        'So: expensive-to-process messages where order barely matters favor JMS/AMQP-style brokers; high-throughput, fast-to-process, order-sensitive workloads favor the log-based approach.',
+        'Fan-out is straightforward. Several consumers read the same log independently, and one reader does not affect the others. Load balancing works differently from JMS/AMQP. The broker assigns <b>whole partitions</b> to nodes in a consumer group, not individual messages. Each node reads its partitions in order, usually on one thread.',
+        'Two limits follow. The number of nodes sharing a topic is at most the number of partitions, because one partition goes to one node. And a single slow message holds up later messages in that partition. That is <span class="term">head-of-line blocking</span>.',
+        'Use a JMS/AMQP broker when messages are expensive and you want to parallelize one message at a time, and order does not matter much. Use a log when throughput is high, each message is fast to process, and order matters.',
       ],
       scene: {
         groups: {
@@ -92,7 +93,7 @@ export default {
         },
         links: { a: { from: 'p0', to: 'c1' }, b: { from: 'p1', to: 'c2' }, c: { from: 'p2', to: 'c3' } },
         flows: [{ link: 'a', kind: 'read', rate: 1 }, { link: 'b', kind: 'read', rate: 0.4 }, { link: 'c', kind: 'read', rate: 1 }],
-        notes: [{ x: 2, y: 19, w: 30, text: 'Node B blocked on one slow message → head-of-line blocking', tone: 'amber' }],
+        notes: [{ x: 22, y: 4.2, w: 12, text: 'Slow message blocks this partition', tone: 'amber' }],
       },
     },
     {
@@ -100,18 +101,19 @@ export default {
       tag: 'solution',
       title: 'Consumer offsets replace per-message acks',
       body: [
-        'Because a partition is read sequentially, it is trivial to tell what is processed: every message with offset less than the consumer’s current offset is done; everything after is not. The broker only needs to record offsets periodically, not an ack per message — less bookkeeping, more room for batching and pipelining, hence higher throughput.',
-        'This offset is just like the log sequence number used in single-leader replication (Chapter 5): it lets a follower reconnect and resume without skipping writes. Here the broker plays leader, the consumer plays follower.',
-        'If a consumer node fails, another node in the group takes over its partitions from the last recorded offset. Messages processed but not yet recorded get <b>reprocessed</b> — a theme we return to under fault tolerance.',
+        'A group saves <b>P0: 7, P1: 42</b>. Here the committed offset means the <b>next position to read</b>. The group has completed work through 6 in partition 0 and 41 in partition 1. Neither number tells you which partition is further behind.',
+        'If a worker finishes P0 records 7 and 8 but crashes before saving 9, its replacement starts at 7. Those effects may repeat. P1 still resumes at 42, regardless of which worker owns it.',
+        'One number per group and partition replaces individual acknowledgments because it marks an unbroken run of completed work. If 8 finishes while 7 is still running, saving 9 would skip 7 on recovery.',
       ],
       metrics: { off: 7 },
       scene: {
         groups: {
-          part: { x: 2, y: 4, label: 'Partition', cells: [{ t: '…', tone: 'paper' }, { t: '6', mark: 'hit' }, { t: '7', mark: 'hit' }, { t: '8', mark: 'new' }, '9', '10'], cw: 2.4, tone: 'orange' },
+          part: { x: 2, y: 4, label: 'Partition', cells: [{ t: '5', mark: 'hit' }, { t: '6', mark: 'hit' }, { t: '7', mark: 'new' }, '8', '9', '10'], cw: 2.4, tone: 'orange' },
         },
-        nodes: { c: { kind: 'worker', x: 2, y: 11, label: 'Consumer', sub: 'offset = 7' } },
+        nodes: { c: { kind: 'worker', x: 22, y: 6, label: 'Consumer', sub: 'P0: resume at 7' } },
         links: { a: { from: 'part.2', to: 'c' } },
         flows: [{ link: 'a', kind: 'read', rate: 1 }],
+        notes: [{ x: 2, y: 11, w: 28, text: 'Through 6 committed. Restart includes 7.' }],
       },
     },
     {
@@ -119,12 +121,13 @@ export default {
       tag: 'case',
       title: 'Disk space and the circular buffer',
       body: [
-        'Appending forever eventually runs out of space, so the log is split into <span class="term">segments</span>, and old segments are deleted or archived. If a slow consumer falls so far behind that its offset points at a deleted segment, it misses messages: the log behaves like a bounded <span class="term">circular buffer</span> — but one that lives on disk, so it can be large.',
-        'Back-of-the-envelope: a 6 TB disk writing sequentially at 150 MB/s fills in about <b>11 hours</b>. That ratio holds even across many disks and machines; in practice deployments rarely use full write bandwidth, so the buffer often holds days or weeks of messages.',
-        'You can monitor how far a consumer lags behind the head of the log and alert on it — there is time for a human to fix a slow consumer before it starts missing messages, and even then only that consumer is affected, not the others.',
+        'Append forever and the disk fills up. The log is split into <span class="term">segments</span>. From time to time old segments are deleted or moved to archive storage.',
+        'If a slow consumer’s offset points into a deleted segment, it misses those messages. The log is a bounded <span class="term">circular buffer</span>, a ring buffer, that drops the oldest messages when it is full. Because the buffer is on disk, it can be large.',
+        'A typical large drive at the time of writing holds 6 TB and writes sequentially at 150 MB/s. Writing as fast as the disk allows fills it in about <b>11 hours</b>. The same ratio holds if you add more drives and machines. Deployments rarely use the full write bandwidth, so the log often keeps several days or even weeks of messages.',
+        'Alert on the age of the oldest unread record per partition. Leave time for repairs and catch-up before retention expires. Saving an offset does not pin a segment on disk.',
       ],
-      callout: { kind: 'book', text: '6 TB at 150 MB/s ≈ 11 hours to fill — the disk-backed circular buffer’s natural size.' },
-      metrics: { off: 2, buffer: '≈ 11 h' },
+      callout: { kind: 'book', text: '6 TB at 150 MB/s fills in about 11 hours. That is the size of this disk-backed circular buffer at full write speed.' },
+      metrics: { disk: '6 TB @ 150 MB/s', buffer: '≈ 11 h' },
       bad: ['buffer'],
       scene: {
         groups: {
@@ -140,9 +143,9 @@ export default {
       tag: 'insight',
       title: 'Replaying old messages',
       body: [
-        'With AMQP/JMS, acknowledging a message deletes it — destructive. In a log-based broker, consuming is a <b>read-only</b> operation like reading a file: it never changes the log.',
-        'The only effect of processing is that the consumer’s offset moves forward — and the offset is under the consumer’s control. Start a copy of a consumer with yesterday’s offset, write its output somewhere new, and you have re-processed the last day’s messages. Repeat as many times as you like, varying the code each time.',
-        'This makes log-based messaging behave like the batch processes of Chapter 10: derived data is clearly separated from input through a repeatable transformation, which encourages experimentation and eases recovery from bugs.',
+        'On an AMQP/JMS broker, acknowledging a message deletes it. Consuming is destructive. On a log-based broker, consuming is a <b>read-only</b> operation, like reading a file. It does not change the log.',
+        'To fix yesterday’s count, start a <b>separate group</b> at yesterday’s retained positions. Record an end position for each partition and write to a fresh output. Reusing the live group could move its offsets; reusing its counter could count orders twice.',
+        'Derived data is then separated from the input by a repeatable transformation, as in the batch jobs of Chapter 10. That makes it easier to experiment, and easier to recover from bugs.',
       ],
       metrics: { off: 8 },
       scene: {
@@ -161,26 +164,26 @@ export default {
       tag: 'recap',
       title: 'Recap: logs as durable, replayable message storage',
       body: [
-        'Partitioned, append-only logs give messaging the durability of a database: fan-out for free, offset-based tracking instead of per-message acks, a disk-sized circular buffer, and the ability to replay history by rewinding an offset.',
-        'The cost is coarser load balancing (partition-granularity, head-of-line blocking) compared to per-message JMS/AMQP brokers.',
+        'Each group tracks a restart position per partition. Independent readers can replay retained records without removing them. At 150 MB/s, 6 TB of usable space holds about 11 hours of writes.',
+        'The cost is coarser load balancing than a JMS or AMQP broker. Work is shared by partition, not by message, and a slow message blocks the rest of its partition.',
       ],
       compare: {
         head: ['', 'AMQP/JMS broker', 'Log-based broker'],
         rows: [
           ['Delivery unit', 'Individual message to a consumer', 'Entire partition to a consumer'],
           ['Tracking', 'Per-message ack', 'Periodic offset'],
-          ['After delivery', 'Deleted', 'Kept until segment rotates out'],
-          ['Replay', 'Not possible', 'Rewind the offset'],
+          ['After acknowledgment', 'Removed from queue', 'Kept under retention policy'],
+          ['Replay', 'Not from the drained queue', 'Seek to retained offsets'],
           ['Best for', 'Expensive messages, order less critical', 'High throughput, order matters'],
         ],
       },
       quiz: {
         q: 'Why can a log-based broker skip per-message acknowledgments and still track progress safely?',
-        options: ['A partition is append-only and totally ordered, so one offset marks everything before it as done', 'Kafka never loses messages', 'Consumers in a group never crash'],
+        options: ['The group commits only past completed work in each ordered partition', 'Kafka never loses messages', 'Consumers in a group never crash'],
         answer: 0,
-        explain: 'Because each partition is sequential, the consumer offset alone distinguishes processed messages (before it) from unseen ones (after it) — no need to ack every message individually.',
+        explain: 'The committed offset is a restart point, not a record of everything fetched. Work at or beyond it may run again after a crash.',
       },
-      metrics: { off: 8, buffer: '≈ 11 h' },
+      metrics: { off: 8, disk: '6 TB @ 150 MB/s', buffer: '≈ 11 h' },
       scene: {
         nodes: {
           p: { kind: 'app', x: 0, y: 6, label: 'Producer' },

@@ -4,7 +4,7 @@ export default {
   chapter: 7,
   order: 7,
   title: 'Serializability: Serial Execution and 2PL',
-  summary: 'The first two ways to get true serializability: run transactions one at a time, or lock everything, carefully.',
+  summary: 'The first two ways to get true serializability: run transactions one at a time, or protect reads and writes with locks.',
   minutes: 16,
   level: 'advanced',
   pages: '242–252',
@@ -20,7 +20,7 @@ export default {
     { text: 'Stored procedures replace interactive multi-statement transactions (Figure 7-9)', step: 3 },
     { text: 'Partitioning to scale serial execution, and its cross-partition cost', step: 5 },
     { text: 'Two-phase locking: shared/exclusive locks, and why readers now block writers', step: 6 },
-    { text: 'Predicate locks and their practical approximation, index-range locks', step: 8 },
+    { text: 'Predicate locks and their practical approximation, index-range locks', step: 9 },
   ],
   steps: [
     {
@@ -28,7 +28,7 @@ export default {
       tag: 'setup',
       title: 'Why come back to serializability?',
       body: [
-        'Weak isolation levels are a mess: hard to understand, inconsistently implemented (“repeatable read” means different things to different vendors), and your application code gives no obvious signal about which races can actually occur. Automated tools for spotting these bugs barely exist.',
+        'Can two doctors request leave at the same time without leaving a shift uncovered? Yes, if the database makes the outcome equivalent to processing one request first. The other must then see only one doctor and stay.',
         '<span class="term">Serializable</span> isolation guarantees the result is as if transactions ran one at a time, no matter how they actually overlap. Three techniques get you there: <b>actual serial execution</b>, <b>two-phase locking (2PL)</b>, and <b>serializable snapshot isolation (SSI)</b> — the next lesson.',
       ],
       metrics: { tput: '?', anomalies: 0 },
@@ -49,7 +49,7 @@ export default {
       title: 'Actual serial execution: remove concurrency entirely',
       body: [
         'The simplest fix: run one transaction at a time, serially, on a single thread. No conflicts need detecting because none can occur — the isolation is serializable by definition.',
-        'Two changes made this feasible around 2007 (VoltDB/H-Store, Redis, Datomic): RAM is now cheap enough to keep the active dataset <b>in memory</b>, so transactions run fast without disk waits; and OLTP transactions are usually <b>short, touching few rows</b> — long analytic queries can instead run read-only on a snapshot, outside the serial loop.',
+        'The design works well when the active data fits in memory and each online transaction is short. A long report would hold up the entire queue, so these systems can run reports separately on snapshots.',
         'A single-threaded system can even beat a concurrent one, since it skips locking overhead entirely — but its throughput is capped at one CPU core.',
       ],
       metrics: { tput: '1 core', anomalies: 0 },
@@ -69,11 +69,11 @@ export default {
       tag: 'technique',
       title: 'Figure 7-9: stored procedures replace interactive transactions',
       body: [
-        'Early database designers hoped a whole user flow — like booking a flight across several screens — could be one transaction. But humans are slow, and a database can’t efficiently hold huge numbers of mostly-idle waiting transactions. So on the web, a transaction now fits within one HTTP request.',
+        'A traveler might spend minutes choosing a flight. Holding a database transaction open across those screens can tie up resources. Instead, recheck availability and reserve the seat in a short transaction at checkout.',
         'Transactions have still been run <b>interactively</b>: query, read result, maybe query again, back and forth over the network. If you made a single-threaded database process transactions one at a time this way, it would sit idle waiting on network round-trips.',
-        'Serial-execution systems instead require the whole transaction to be submitted upfront as a <span class="term">stored procedure</span>, with all data in memory — so it runs start to finish with no I/O or network waits in between.',
+        'Submit the whole transaction as a <span class="term">stored procedure</span>: the database runs its logic without calling the client between steps. This removes network waits between statements, not the cost of logging or replication.',
       ],
-      metrics: { tput: 'fast (no waiting)', anomalies: 0 },
+      metrics: { tput: 'one call', anomalies: 0 },
       good: ['anomalies'],
       scene: {
         nodes: {
@@ -87,7 +87,7 @@ export default {
           { link: 'a', kind: 'req', bounce: true, rate: 1.6 },
           { link: 'b', kind: 'req', bounce: true, rate: 0.5 },
         ],
-        notes: [{ x: 26, y: 2, w: 10, text: 'Each round trip wastes a serial thread’s time.', tone: 'red' }, { x: 26, y: 12, w: 10, text: 'One call, no waiting in between.', tone: 'green' }],
+        notes: [{ x: 26, y: 2, w: 10, text: 'Each round trip wastes a serial thread’s time.', tone: 'red' }, { x: 26, y: 12, w: 10, text: 'One call, no client round trips between steps.', tone: 'green' }],
       },
     },
     {
@@ -96,7 +96,7 @@ export default {
       title: 'Stored procedures: a bad reputation, mostly fixable',
       body: [
         'Historically, each vendor’s stored-procedure language (Oracle PL/SQL, SQL Server T-SQL, PostgreSQL PL/pgSQL) felt dated, with thin library ecosystems. Code running inside the database is also harder to test, version and monitor than application code.',
-        'Modern systems fix this by using general-purpose languages: VoltDB uses Java/Groovy, Datomic uses Java/Clojure, Redis uses Lua. VoltDB also replicates by re-running the <b>same deterministic stored procedure</b> on every replica, instead of shipping the writes — so procedures must avoid non-deterministic inputs like the wall-clock time, except via special deterministic APIs.',
+        'Using a familiar language such as Java or Lua helps with tooling. Replication introduces another requirement: in the VoltDB design described here, replicas replay the <b>same procedure</b>. Pass in a shared timestamp rather than reading each machine’s clock, or the replicas may disagree.',
       ],
       metrics: { tput: 'good on 1 core', anomalies: 0 },
       good: ['anomalies'],
@@ -115,11 +115,11 @@ export default {
       tag: 'tradeoff',
       title: 'Scaling with partitions — and the cross-partition cliff',
       body: [
-        'Single-threaded execution caps throughput at one core. VoltDB scales by <span class="term">partitioning</span> the data: if a transaction only touches one partition, that partition gets its own thread, and throughput scales linearly with CPU cores.',
-        'Transactions spanning multiple partitions need lock-step coordination across all of them to stay serializable — and that coordination is expensive. VoltDB reports around <b>1,000 cross-partition writes per second</b>, orders of magnitude below single-partition throughput, and this ceiling does not rise by adding machines.',
+        'Give each partition a serial worker. If requests stay local and load is balanced, adding workers can increase throughput. A hot partition still has only one worker.',
+        'A cross-partition transaction needs a consistent order across all participating workers. The book cites about <b>1,000 cross-partition writes per second</b> for VoltDB at the time. That is an example of coordination cost, not a universal limit.',
         'Whether your transactions can stay single-partition depends on your data: simple key-value access partitions easily, but secondary indexes usually force cross-partition coordination.',
       ],
-      callout: { kind: 'warn', text: 'Summary of serial execution’s constraints: transactions must be small and fast, the active dataset must fit in memory, write throughput must suit one core (or partition cleanly), and cross-partition transactions have a hard ceiling.' },
+      callout: { kind: 'warn', text: 'Summary of serial execution’s constraints: favor short transactions, a hot dataset that fits in memory, and few cross-partition writes.' },
       metrics: { tput: '~1,000/s cross-partition', anomalies: 0 },
       good: ['anomalies'],
       scene: {
@@ -139,8 +139,9 @@ export default {
       title: 'Two-phase locking (2PL)',
       body: [
         'For about 30 years, <span class="term">two-phase locking</span> was the only mainstream way to get serializability. It is not the same thing as two-phase <i>commit</i> (2PC) — unrelated concept, confusingly similar name.',
-        'Ordinary write locks already let several transactions read an object while nobody is writing it. 2PL makes this much stricter: as soon as any transaction wants to <b>write</b>, it needs exclusive access, and that exclusivity now blocks <b>readers</b> too. If A has read an object, B must wait to write it until A finishes; if A has written an object, B must wait to even read it. Readers block writers, and writers block readers — exactly the opposite of snapshot isolation’s mantra.',
-        'The payoff: 2PL gives true serializability, protecting against lost updates, write skew and phantoms alike.',
+        'A writer takes an exclusive lock, and that lock blocks readers as well as other writers. If A has read the object, B waits to write it. If A has written it, B waits even to read it.',
+        'With ordinary snapshot reads, a writer can proceed while a reader sees an older version. With 2PL, the shared locks on both doctors prevent either transaction from quietly changing a row the other counted.',
+        'Row locks alone miss a booking inserted into an empty range. Serializable 2PL must protect the search too, for example with predicate, range or table locks.',
       ],
       metrics: { tput: 'lower (blocking)', anomalies: 0 },
       good: ['anomalies'],
@@ -160,8 +161,8 @@ export default {
       title: 'Shared and exclusive locks, and the two phases',
       body: [
         'Every object has a lock with two modes. To <b>read</b>, acquire shared mode (many transactions may share it, unless someone holds exclusive). To <b>write</b>, acquire exclusive mode (nobody else, shared or exclusive, may hold it). A transaction that read then writes can <b>upgrade</b> shared → exclusive.',
-        'The name “two-phase” comes from the lock lifecycle: phase one (growing) acquires locks while the transaction runs; phase two (shrinking) releases them all at commit or abort — never before.',
-        'With so many locks held simultaneously, A waiting on B while B waits on A — <span class="term">deadlock</span> — happens routinely. The database detects it and aborts one side, which must retry.',
+        'The two phases are <b>acquiring</b> locks and <b>releasing</b> them. Once release starts, no new locks may be acquired. The variant shown here holds all locks until commit or abort.',
+        'If A and B both read a row, neither can upgrade until the other releases its shared lock. This circular wait is a <span class="term">deadlock</span>. Aborting one transaction lets the other finish. Retry the aborted transaction from the beginning.',
       ],
       metrics: { tput: 'lower (blocking)', anomalies: 0 },
       good: ['anomalies'],
@@ -170,12 +171,14 @@ export default {
         timeline: {
           w: 44, span: [0, 10], lanes: [{ id: 'a', label: 'Txn A', kind: 'app', tone: 'blue' }, { id: 'obj', label: 'Object lock', kind: 'lock' }, { id: 'b', label: 'Txn B', kind: 'app', tone: 'orange' }],
           items: [
-            { bar: 'A holds shared → exclusive', lane: 'a', t: 0.2, t2: 6.4, tone: 'blue' },
-            { op: 'read (shared)', lane: 'a', t: 0.8 }, { op: 'upgrade to exclusive', lane: 'a', t: 3 }, { op: 'write', lane: 'a', t: 5 },
-            { msg: 'request lock', lane: 'b', to: 'obj', t: 2.4, t2: 3.2, lost: true, tone: 'amber' },
-            { note: 'B waits…', lane: 'b', t: 3.7 },
-            { op: 'commit (release)', lane: 'a', t: 6.8, tone: 'green' },
-            { op: 'B acquires lock', lane: 'b', t: 7.8, tone: 'orange' },
+            { op: 'read, shared', lane: 'a', t: 0.5 },
+            { op: 'shared', lane: 'obj', t: 1.6, tone: 'blue' },
+            { msg: 'wants write', lane: 'b', to: 'obj', t: 2.6, t2: 3.3, tone: 'amber' },
+            { op: 'upgrade, write', lane: 'a', t: 4.4 },
+            { op: 'exclusive', lane: 'obj', t: 5.6, tone: 'blue' },
+            { op: 'commit, release', lane: 'a', t: 7.0, tone: 'green' },
+            { op: 'released', lane: 'obj', t: 8.0, tone: 'green' },
+            { op: 'B takes lock', lane: 'b', t: 9.0, tone: 'orange' },
           ],
         },
       },
@@ -185,7 +188,7 @@ export default {
       tag: 'tradeoff',
       title: 'Why 2PL hasn’t been universal since the 1970s',
       body: [
-        'The cost is reduced concurrency, not just lock bookkeeping: any two transactions that might race in any way force one to wait for the other. Traditional relational databases don’t cap how long a transaction may run (they were built for interactive human use), so a wait can stretch arbitrarily — and a queue can form behind one popular object, delaying many unrelated transactions.',
+        'Lock waits can cost more than tracking the locks. A slow transaction that holds a popular row can delay an entire queue of requests even when most of the database is idle.',
         'This gives 2PL unstable latency, especially at high percentiles, under contention: one slow or lock-hungry transaction can stall the whole system. Deadlocks are also far more frequent under 2PL serializable than under read committed, and a deadlocked transaction must redo all its work on retry.',
       ],
       metrics: { tput: 'unstable under contention', anomalies: 0 },
@@ -225,10 +228,10 @@ export default {
       title: 'Index-range locks: the practical compromise',
       body: [
         'Predicate locks are expensive: checking every active lock against every write doesn’t scale. Most 2PL databases instead use <span class="term">index-range locking</span> (next-key locking): a safe over-approximation that locks a broader set of objects than strictly necessary.',
-        'Example: locking “room 123, any time” or “all rooms, noon–1pm” both safely cover the original predicate — any conflicting write will touch one of those ranges. Practically, the database attaches a shared lock to the relevant index entry or index range (e.g. on a <code>room_id</code> index, or a time-range index). A conflicting insert/update/delete touches the same index region and is forced to wait.',
-        'Lacking a useful index, the database falls back to locking the whole table — correct, but bad for concurrency.',
+        'For example, protect the full index range for <code>room_id = 123</code>, including gaps for new keys. A booking at noon is protected, but even a booking for that room at 6 pm must wait. A narrower range can reduce needless waits.',
+        'Lacking a useful index, the database can fall back to locking the whole table — correct, but bad for concurrency.',
       ],
-      metrics: { tput: 'much better than predicate locks', anomalies: 0 },
+      metrics: { tput: 'depends on range width', anomalies: 0 },
       good: ['anomalies', 'tput'],
       scene: {
         groups: {
@@ -258,7 +261,7 @@ export default {
         ],
       },
       quiz: {
-        q: 'Why must a VoltDB-style serial-execution database use stored procedures instead of interactive multi-statement transactions?',
+        q: 'Why would a VoltDB-style serial-execution database use stored procedures instead of interactive multi-statement transactions?',
         options: [
           'Stored procedures are required by the SQL standard',
           'A single thread processing one transaction at a time cannot afford to sit idle waiting on network round-trips between statements',
@@ -266,12 +269,12 @@ export default {
           'Stored procedures are the only way to get a write lock',
         ],
         answer: 1,
-        explain: 'With only one thread handling all transactions, every network round-trip of an interactive transaction would stall the whole system. Submitting the full transaction as a stored procedure lets it run start-to-finish without I/O waits.',
+        explain: 'With only one thread handling all transactions, every network round-trip of an interactive transaction would stall the whole system. Submitting the full transaction as a stored procedure lets it run start-to-finish without further client round trips.',
       },
       scene: {
         groups: {
           approaches: { x: 0, y: 1, cw: 16, ch: 2.6, dir: 'col', gap: 0.4, label: 'Two roads to serializability', cells: [
-            { t: 'Serial execution: 1 core, no blocking', tone: 'blue' },
+            { t: 'Serial execution: one queue per partition', tone: 'blue' },
             { t: '2PL: any core, but readers & writers block', tone: 'violet' },
           ] },
         },

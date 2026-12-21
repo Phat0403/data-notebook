@@ -10,7 +10,7 @@ export default {
   chapter: 4,
   order: 1,
   title: 'Old and New Code, Side by Side',
-  summary: 'Code changes gradually, so old and new data formats coexist. That demands compatibility in both directions — and rules out language-specific encodings.',
+  summary: 'Code changes gradually, so old and new formats are in use together. You need compatibility in both directions. Language-specific encodings do not give you that.',
   minutes: 11,
   level: 'beginner',
   pages: '107–110',
@@ -21,11 +21,11 @@ export default {
     { id: 'v2', label: 'Nodes on v2', icon: 'Server' },
   ],
   goals: [
-    { text: 'Why data formats change, and why code cannot change all at once', step: 1 },
-    { text: 'Rolling upgrades and slow client updates', step: 2 },
-    { text: 'Backward vs. forward compatibility', step: 3 },
-    { text: 'Encoding (serialization) vs. decoding', step: 5 },
-    { text: 'Why Java Serializable, pickle and Marshal are a trap', step: 7 },
+    { text: 'A feature change usually changes the data, and the code cannot all change at once', step: 1 },
+    { text: 'Servers roll out a few nodes at a time, and clients update when the user decides', step: 2 },
+    { text: 'Newer code reading old data, versus older code reading new data', step: 3 },
+    { text: 'Turn in-memory objects into bytes, and turn those bytes back into objects', step: 5 },
+    { text: 'Java Serializable, pickle, and Marshal lock you in, and they skip compatibility', step: 7 },
   ],
   steps: [
     {
@@ -33,8 +33,8 @@ export default {
       tag: 'setup',
       title: 'Applications change, and their data changes with them',
       body: [
-        'Features get added, requirements become clearer, the business shifts. Chapter 1 called the ability to adapt <span class="term">evolvability</span>. Usually a feature change also changes the <b>data</b>: a new field, a new record type, a new presentation.',
-        'Relational databases assume one schema at a time (changed by migrations such as <code>ALTER</code>). Schema-on-read (“schemaless”) databases enforce none, so old and new formats can sit side by side.',
+        'Your team adds a profile photo. New records have a <code>photoURL</code>, but millions of existing profiles do not. How can the app display both?',
+        'A relational migration can add a nullable column. With <b>schema-on-read</b>, the reader handles different record shapes. Either way, someone must define what a missing photo means. That ability to adapt is <span class="term">evolvability</span>.',
       ],
       metrics: { v1: 3, v2: 0 },
       scene: {
@@ -54,10 +54,10 @@ export default {
       tag: 'problem',
       title: 'Code changes cannot happen instantaneously',
       body: [
-        'Server side, you often do a <span class="term">rolling upgrade</span> (staged rollout): deploy the new version to a few nodes at a time, check it runs smoothly, then continue. No downtime, so you can release more often.',
-        'Client side, you are at the mercy of the user, who may not install the update for a long time.',
+        'Roll out v2 on a few servers, check errors, then update the rest. A <span class="term">rolling upgrade</span> can avoid downtime only if v1 and v2 can work together during the transition.',
+        'A mobile client might stay on v1 for months. Finishing the server rollout does not mean every reader understands the new format.',
       ],
-      callout: { kind: 'insight', text: 'Result: old and new versions of the <b>code</b>, and old and new <b>data formats</b>, may all coexist in the system at the same time.' },
+      callout: { kind: 'insight', text: 'Old and new code can be running at the same time. Old and new data formats can be in use at the same time.' },
       metrics: { v1: 2, v2: 1 },
       scene: {
         timeline: {
@@ -83,8 +83,9 @@ export default {
       tag: 'technique',
       title: 'Compatibility in both directions',
       body: [
-        '<span class="term">Backward compatibility</span>: newer code can read data that was written by older code.',
-        '<span class="term">Forward compatibility</span>: older code can read data that was written by newer code.',
+        '<span class="term">Backward compatibility</span>: a new reader understands old data. Can v2 show a v1 profile that has no photo?',
+        '<span class="term">Forward compatibility</span>: an old reader understands new data. Can v1 still show the name when v2 adds a photo?',
+        'Identify the writer and reader before naming the direction. A single rolling upgrade may need both.',
       ],
       metrics: { v1: 2, v2: 1 },
       scene: {
@@ -106,8 +107,8 @@ export default {
       tag: 'insight',
       title: 'Forward compatibility is the trickier one',
       body: [
-        'Backward compatibility is normally easy: as author of the new code you <b>know</b> the old format and can handle it explicitly — if necessary by keeping the old reading code around.',
-        'Forward compatibility requires <b>old</b> code to cope with additions it has never heard of — it must ignore them rather than crash.',
+        'Backward compatibility is usually easy. You wrote the new code, so you know the old format. You can handle it on purpose. You can even keep the old code that reads it.',
+        'Forward compatibility is harder. Old code has to ignore additions it has never seen. It must not crash on them.',
       ],
       metrics: { v1: 1, v2: 1 },
       scene: {
@@ -127,10 +128,10 @@ export default {
       tag: 'technique',
       title: 'Objects in memory, bytes on the wire',
       body: [
-        'In memory, data lives in objects, structs, lists, hash tables and trees, optimized for the CPU and full of <b>pointers</b>. To write a file or send data over the network you need a self-contained <b>sequence of bytes</b> — a pointer means nothing to another process.',
-        'Memory → bytes is <span class="term">encoding</span> (serialization, marshalling); bytes → memory is <span class="term">decoding</span> (parsing, deserialization, unmarshalling).',
+        'In memory, data sits in objects, structs, lists, hash tables, and trees. Those structures are built for the CPU, and they are full of <b>pointers</b>. A pointer means nothing to another process.',
+        'A file or a network send has to be a self-contained <b>sequence of bytes</b>. Memory into bytes is <span class="term">encoding</span> (also called serialization or marshalling). Bytes back into memory is <span class="term">decoding</span> (also called parsing, deserialization, or unmarshalling).',
       ],
-      callout: { kind: 'book', text: 'The book says “encoding” because <i>serialization</i> also means something completely different for transactions (Chapter 7). Encoding has nothing to do with encryption.' },
+      callout: { kind: 'book', text: 'This book says encoding, not serialization. Serialization also means something else for transactions (Chapter 7). Encoding is not encryption.' },
       metrics: { v1: null, v2: null },
       scene: {
         groups: {
@@ -150,8 +151,8 @@ export default {
       tag: 'technique',
       title: 'Language-specific formats are tempting',
       body: [
-        'Many languages ship an encoder for their own objects: Java <code>java.io.Serializable</code>, Ruby <code>Marshal</code>, Python <code>pickle</code>, plus third-party libraries such as Kryo for Java.',
-        'They are very convenient: save and restore in-memory objects with almost no extra code.',
+        'Many languages can encode their own objects. Java has <code>java.io.Serializable</code>. Ruby has <code>Marshal</code>. Python has <code>pickle</code>. Kryo is a third-party encoder for Java.',
+        'They are convenient. You can save an in-memory object and restore it with almost no extra code.',
       ],
       metrics: { v1: null, v2: null },
       scene: {
@@ -171,11 +172,11 @@ export default {
       tag: 'problem',
       title: 'Four deep problems with built-in encodings',
       body: [
-        '<b>Language lock-in</b>: reading the data from another language is very hard, so you commit to your current language for a long time and cannot easily integrate with other organizations.',
-        '<b>Security</b>: decoding must be able to instantiate arbitrary classes. If an attacker can make you decode arbitrary bytes, they can often achieve <b>remote code execution</b>.',
-        '<b>Versioning</b> and <b>efficiency</b> are afterthoughts: forward/backward compatibility is neglected, and Java’s built-in serialization is notorious for bad performance and bloated output.',
+        '<b>Language lock-in.</b> Another language can barely read the bytes. You stay tied to your current language for a long time. You also have a hard time joining systems at other organizations.',
+        '<b>Security.</b> Decoding has to be able to create arbitrary classes. If an attacker can make you decode their bytes, they can often run their code on your machine.',
+        '<b>Versioning and efficiency are afterthoughts.</b> Forward and backward compatibility get neglected. Java’s built-in serialization is known for being slow and for bloated output.',
       ],
-      callout: { kind: 'warn', text: 'Use your language’s built-in encoding only for very transient purposes.' },
+      callout: { kind: 'warn', text: 'Use your language’s built-in encoding only for very short-lived data.' },
       metrics: { v1: null, v2: null },
       scene: {
         nodes: {
@@ -196,7 +197,7 @@ export default {
       tag: 'recap',
       title: 'Recap: plan for coexistence',
       body: [
-        'Rolling upgrades and lagging clients mean several versions of code and data are live at once. Encodings must therefore be backward <i>and</i> forward compatible — something language-specific formats do not give you.',
+        'A rolling upgrade, and clients that update late, leave several versions of code and data live at once. The encoding has to be backward compatible and forward compatible. A language-specific format does not give you that.',
       ],
       compare: {
         head: ['', 'Who reads', 'Who wrote', 'Difficulty'],

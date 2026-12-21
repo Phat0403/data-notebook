@@ -14,7 +14,7 @@ export default {
   chapter: 4,
   order: 3,
   title: 'Thrift and Protocol Buffers: Schemas and Tags',
-  summary: 'Thrift and Protobuf trade field names for numeric tags and a schema, shrinking the same record to a third of its MessagePack size — and tags are what let schemas evolve safely.',
+  summary: 'Thrift and Protobuf trade field names for numeric tags and a schema. The same record drops from MessagePack’s 66 bytes to 33, and those tags are what let the schema evolve.',
   minutes: 14,
   level: 'intermediate',
   pages: '112–118',
@@ -37,8 +37,9 @@ export default {
       tag: 'setup',
       title: 'Same idea, two lineages',
       body: [
-        '<span class="term">Apache Thrift</span> (Facebook) and <span class="term">Protocol Buffers</span> (Google) are binary encoding libraries built on the same principle; both went open source in 2007–08. Both <b>require a schema</b> for anything they encode, and both ship a code generator that turns a schema into classes in your target language.',
-        'Their schema languages read almost the same for Example 4-1’s record.',
+        '<span class="term">Apache Thrift</span> came from Facebook. <span class="term">Protocol Buffers</span> came from Google. They are binary encodings built on the same idea, and both went open source in 2007–08.',
+        'Both <b>require a schema</b> for anything they encode. Both generate classes from that schema in the languages you use.',
+        'For Example 4-1, the two schema languages read almost the same.',
       ],
       metrics: { bytes: null, tags: null },
       scene: { groups: { th: thriftSchema, pb: protoSchema } },
@@ -48,8 +49,8 @@ export default {
       tag: 'case',
       title: 'Thrift BinaryProtocol: 59 bytes',
       body: [
-        'Confusingly, Thrift has two binary formats. BinaryProtocol encodes each field as a <b>type byte</b>, a <b>field tag</b> (the schema’s 1, 2, 3), and the value — with a length prefix for strings and lists, and a zero byte to mark the end of the struct.',
-        'The crucial difference from MessagePack: there are no field <i>names</i> in the bytes at all, only numeric tags.',
+        'Thrift has two binary formats, which is easy to mix up. BinaryProtocol writes a <b>type byte</b>, then a <b>field tag</b> (1, 2, or 3), then the value. Strings and lists start with a length. A zero byte ends the struct.',
+        'The big difference from MessagePack is that the bytes contain no field <i>names</i>. They contain only the numeric tags.',
       ],
       metrics: { bytes: 59, tags: 3 },
       scene: {
@@ -57,9 +58,9 @@ export default {
           bp: {
             x: 0, y: 0, label: 'Thrift BinaryProtocol breakdown', dir: 'col', cw: 24, tone: 'orange',
             cells: [
-              '0b, tag=1 (type 11 string), len 6 → "Martin"',
-              '0a, tag=2 (type 10 i64) → 1337',
-              '0f, tag=3 (type 15 list), item type 11, 2 items',
+              '0b = type 11 (string), tag 1, len 6 → "Martin"',
+              '0a = type 10 (i64), tag 2 → 1337, fixed 8 bytes',
+              '0f = type 15 (list), tag 3, item type 11, 2 items',
               'len 11 → "daydreaming"',
               'len 7 → "hacking"',
               '00 → end of struct',
@@ -73,7 +74,7 @@ export default {
       tag: 'case',
       title: 'Thrift CompactProtocol: 34 bytes',
       body: [
-        'CompactProtocol is semantically identical but packs the field <b>type and tag into a single byte</b>, and uses <span class="term">variable-length integers</span>: the top bit of each byte says “more bytes follow”. So numbers from −64 to 63 fit in 1 byte, −8192 to 8191 in 2 bytes, and so on — 1337 needs only 2 bytes instead of BinaryProtocol’s fixed 8.',
+        'CompactProtocol means the same thing as BinaryProtocol. It packs the field type and the tag into one byte. Integers are <span class="term">variable-length</span>. The top bit of each byte says that more bytes follow. Values from −64 to 63 fit in one byte. Values from −8192 to 8191 fit in two. 1337 takes two bytes here, and eight bytes in BinaryProtocol.',
       ],
       metrics: { bytes: 34, tags: 3 },
       scene: {
@@ -98,8 +99,8 @@ export default {
       tag: 'case',
       title: 'Protocol Buffers: 33 bytes',
       body: [
-        'Protocol Buffers has only one binary format. It bit-packs slightly differently from CompactProtocol but is otherwise very similar — same record, <b>33 bytes</b>.',
-        'One subtlety: marking a field <code>required</code> vs. <code>optional</code> makes <i>no difference</i> to the bytes — the binary data never records whether a field was required. <code>required</code> only adds a runtime check that fails if the field is missing, which helps catch bugs.',
+        'Protocol Buffers has only one binary format. It packs bits a little differently from CompactProtocol. Otherwise it is the same idea. This record is <b>33 bytes</b>.',
+        'Marking a field <code>required</code> or <code>optional</code> does not change the bytes. The bytes do not say that the field was required. <code>required</code> only adds a check at runtime. The check fails if the field is missing. That helps catch bugs.',
       ],
       metrics: { bytes: 33, tags: 3 },
       scene: {
@@ -114,7 +115,7 @@ export default {
             ],
           },
         },
-        notes: [{ x: 0, y: 6, w: 26, text: 'No list/array type: a repeated field just repeats the same tag — here, tag 3 appears twice.', tone: 'teal' }],
+        notes: [{ x: 0, y: 11, w: 26, text: 'No list type. Tag 3 is written once per interests string.', tone: 'teal' }],
       },
     },
     {
@@ -122,8 +123,8 @@ export default {
       tag: 'insight',
       title: 'Field tags are the real meaning',
       body: [
-        'An encoded record is just the concatenation of its fields. Each field carries its <span class="term">tag number</span> (1, 2, 3 above) and a datatype annotation; a value that isn’t set is simply omitted. The datatype tells the parser how many bytes to skip for a field it doesn’t recognize.',
-        'So: you can freely <b>rename</b> a field in the schema — the bytes never mention names — but you can <b>never change its tag</b>, because that would invalidate every record already written with the old tag.',
+        'Suppose a profile written last year contains tag 1. The binary record does not spell out <code>userName</code>. The receiving schema maps that tag to the field. Wire type information tells the decoder how to skip an unknown field.',
+        'Rename the field in code and keep tag 1: the binary mapping still works. Move it to tag 5 and old records no longer populate the intended field. Reusing 1 for a different meaning is worse: old data can look valid but mean the wrong thing.',
       ],
       metrics: { bytes: 33, tags: 3 },
       scene: {
@@ -142,8 +143,9 @@ export default {
       tag: 'technique',
       title: 'Adding and removing fields safely',
       body: [
-        'Add a field with a <b>new, unused tag number</b>. Old code reading data from new code just skips the unknown tag using its datatype — <span class="term">forward compatible</span>. New code reading data from old code sees the field missing — fine, <i>unless</i> you made it required, in which case the check fails. So every field added after initial deployment must be <b>optional</b> (or have a default).',
-        'Removing a field mirrors this with the concerns reversed: you may only remove an <code>optional</code> field, and must <b>never reuse its tag number</b> — old data may still carry it, and new code must keep ignoring that tag.',
+        'Add a field with a <b>new tag number</b> that nobody has used. Old code skips a tag it does not know. The datatype says how many bytes to skip. That is <span class="term">forward compatible</span>: old code reads data that new code wrote.',
+        'New code finds the new field missing in old data. That is fine unless the field is required. The check then fails, because old code never wrote it. So a field added after the first deployment must be <b>optional</b>, or it must have a default. That keeps <span class="term">backward compatibility</span>: new code can read old data.',
+        'Removing a field reverses those two concerns. You may remove only an <code>optional</code> field. You must <b>never reuse its tag</b>. Old data may still contain it, and new code must keep ignoring that tag.',
       ],
       metrics: { bytes: null, tags: 4 },
       scene: {
@@ -151,7 +153,7 @@ export default {
           v1: { x: 0, y: 1, label: 'v1 record', dir: 'col', cw: 16, tone: 'violet', cells: ['tag 1: userName', 'tag 2: favoriteNumber', 'tag 3: interests'] },
           v2: { x: 20, y: 1, label: 'v2 record', dir: 'col', cw: 16, tone: 'green', cells: ['tag 1: userName', 'tag 2: favoriteNumber', 'tag 3: interests', { t: 'tag 4: email (optional)', mark: 'new' }] },
         },
-        notes: [{ x: 0, y: 8, w: 18, text: 'Tag 4 must be optional/default, or old writers would fail the required check.', tone: 'green' }],
+        notes: [{ x: 0, y: 10, w: 22, text: 'Tag 4 must be optional or have a default. A required check fails when new code reads old data.', tone: 'green' }],
       },
     },
     {
@@ -159,8 +161,9 @@ export default {
       tag: 'tradeoff',
       title: 'Changing a datatype — and repeated vs. list',
       body: [
-        'Widening e.g. a 32-bit int to 64-bit: new code reading old data is fine (parser zero-fills); old code reading new data risks <b>truncation</b> if the value no longer fits in 32 bits.',
-        'Protobuf has no array type — instead a <code>repeated</code> marker, encoded as the same tag appearing multiple times. That makes it safe to turn a single-valued <code>optional</code> field into <code>repeated</code>: new code reading old data sees a 0-or-1-element list; old code reading new data just sees the <i>last</i> element. Thrift has a dedicated, nested-list-capable <code>list</code> type instead — convenient, but it does not support that same single ↔ multi evolution.',
+        'In Protobuf, <code>int32</code> and <code>int64</code> share the varint wire type. A new 64-bit reader can handle old values. An old 32-bit reader can truncate a new value such as 5,000,000,000. Keep writes in range until all readers upgrade.',
+        'For the non-packed string example, Protobuf can repeat the same tag. A new repeated-field reader sees zero or one values in an old record. An old singular reader sees only the last of several new strings. Parsing succeeds, but information can be lost.',
+        'Do not generalize this to every field type. Thrift encodes a list as a separate type; a scalar and a list are not interchangeable.',
       ],
       metrics: { bytes: null, tags: 3 },
       scene: {
@@ -180,7 +183,8 @@ export default {
       tag: 'recap',
       title: 'Recap: tags beat names',
       body: [
-        'Thrift and Protobuf both drop field names from the wire and rely on numeric tags plus a shared schema — far more compact than MessagePack. Evolution rules follow directly from how tags work: rename freely, never reuse or repurpose a tag, add/remove only optional fields.',
+        'For Example 4-1, MessagePack uses 66 bytes. Replacing names with numeric tags helps Protobuf fit the record in 33 bytes and Thrift CompactProtocol in 34. These sizes depend on the record.',
+        'You may rename a field. You may not change its tag or reuse a retired one. A field added after the first deployment must be optional or have a default, and you can remove only an optional field.',
       ],
       compare: {
         head: ['Encoding', 'Size (Example 4-1)', 'Field identified by'],

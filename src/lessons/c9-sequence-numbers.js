@@ -6,7 +6,7 @@ export default {
   chapter: 9,
   order: 5,
   title: 'Sequence Number Ordering',
-  summary: 'Tracking every causal dependency is impractical. Compact sequence numbers can capture causality instead — but not quite everything.',
+  summary: 'Sequence numbers are a small total order that can respect causality. They still cannot decide a unique name in real time.',
   minutes: 15,
   level: 'intermediate',
   pages: '334–338',
@@ -17,11 +17,11 @@ export default {
     { id: 'counter', label: 'Counter', icon: 'Hash' },
   ],
   goals: [
-    { text: 'Why compact sequence numbers / logical clocks replace full causal tracking', step: 1 },
-    { text: 'A single leader\'s log already gives a causally consistent total order', step: 2 },
-    { text: 'Non-causal generators: odd/even, physical clocks, block allocation — all flawed', step: 3 },
-    { text: 'Lamport timestamps: (counter, node ID), with the max-seen-so-far rule', step: 4 },
-    { text: 'Why a total order still is not enough for a uniqueness constraint', step: 7 },
+    { text: 'A sequence number is a few bytes and totally ordered. Tracking every read is not.', step: 1 },
+    { text: 'The leader log already numbers writes so an earlier cause gets a lower number.', step: 2 },
+    { text: 'Odd/even counters, wall clocks, and number blocks can put a later operation first.', step: 3 },
+    { text: 'A Lamport timestamp is (counter, node id). Carry the max counter you have seen.', step: 4 },
+    { text: 'A total order of timestamps is not final until you have collected every operation.', step: 7 },
   ],
   steps: [
     {
@@ -29,8 +29,8 @@ export default {
       tag: 'setup',
       title: 'Compact numbers instead of full causal tracking',
       body: [
-        'Explicitly tracking every causal dependency does not scale: clients read lots of data before writing, and it is unclear which reads a write really depends on.',
-        'Instead, use a <span class="term">sequence number</span> or <span class="term">timestamp</span> — not necessarily from a time-of-day clock, but from a <span class="term">logical clock</span>: an algorithm that hands out increasing numbers for operations. These are compact (a few bytes) and give a <b>total order</b>: any two can always be compared.',
+        'Tracking every causal dependency does not scale. Clients read a lot before they write, and it is unclear which reads the write depends on.',
+        'Use a <span class="term">sequence number</span> or <span class="term">timestamp</span> from a <span class="term">logical clock</span>, not necessarily a wall clock. A logical clock hands out increasing numbers. A few bytes give a <b>total order</b>: any two numbers compare.',
       ],
       metrics: { consistent: '?', counter: 1 },
       scene: {
@@ -45,8 +45,8 @@ export default {
       tag: 'technique',
       title: 'Single-leader replication already does this',
       body: [
-        'In single-leader replication, the replication log <b>already defines a total order of writes consistent with causality</b>: the leader just increments a counter per operation, and every follower applies writes in that same order.',
-        'The order is consistent with causality <i>by construction</i>: we promise that if A causally happened before B, A gets a lower number than B — concurrent operations can be numbered either way.',
+        'Single-leader replication already has this order. The leader increments a counter for each write. Followers apply the log in that order. The log is a total order of writes consistent with causality.',
+        'If A happened before B, A gets the lower number. Concurrent operations may be numbered either way.',
       ],
       metrics: { consistent: 'Yes', counter: '1,2,3,…' },
       good: ['consistent'],
@@ -66,8 +66,8 @@ export default {
       tag: 'problem',
       title: 'Without a single leader, naive generators break causality',
       body: [
-        'With multi-leader, leaderless, or partitioned databases, three common approaches fall short: <b>(1)</b> each node generates disjoint numbers (e.g. odd/even, or a node ID embedded in the bits) — but nodes may generate operations at different rates, so an odd number and an even number can\'t tell you which came first.',
-        '<b>(2)</b> attach a physical time-of-day timestamp — but clock skew can assign a <b>lower</b> timestamp to an operation that actually happened causally later. <b>(3)</b> pre-allocate blocks of numbers (node A gets 1–1000, node B gets 1001–2000) — but a causally later operation can land in an earlier block.',
+        'Without one leader, three common generators break causality. One node can issue odds and another evens, or put a node id in the high bits. The nodes run at different rates, so the numbers do not say which operation happened first.',
+        'A wall-clock timestamp can give a later operation a lower number, because of clock skew. Blocks do the same: node A takes 1–1000, node B takes 1001–2000, and a later operation can still land in the earlier block.',
       ],
       metrics: { consistent: 'No', counter: 'Odd/even, clock, or block' },
       bad: ['consistent'],
@@ -84,8 +84,8 @@ export default {
       tag: 'solution',
       title: 'Lamport timestamps: (counter, node ID)',
       body: [
-        'Leslie Lamport\'s 1978 solution, now one of the most-cited papers in distributed systems: each node keeps a counter and its own unique ID; a <span class="term">Lamport timestamp</span> is the pair <code>(counter, node ID)</code>. Compare by counter first, then by node ID to break ties — this gives a total order.',
-        'The crucial extra rule, which makes it <b>consistent with causality</b>: every node and client remembers the <b>maximum counter it has seen so far</b>, and attaches that maximum to every request. When a node receives a request with a higher maximum than its own counter, it <b>jumps its own counter forward</b> to match.',
+        'Leslie Lamport\'s 1978 timestamps are a pair <code>(counter, node ID)</code>. Each node has its own counter and a unique id. Compare the counter first, then the node id. That is a total order.',
+        'Every node and every client remembers the maximum counter it has seen, and sends that maximum with every request. If the request\'s maximum is higher, the node moves its counter up to that maximum. That rule keeps the order consistent with causality.',
       ],
       metrics: { consistent: 'Yes', counter: '(c, nodeId)' },
       good: ['consistent'],
@@ -100,8 +100,8 @@ export default {
       tag: 'case',
       title: 'Figure 9-8: carrying the maximum forward',
       body: [
-        'Client A writes through node 2, which has already reached counter 5. A then writes through node 1, whose counter was only 1 — but A carries the max value 5 along, so node 1 <b>jumps forward</b> to 6 before assigning its next timestamp.',
-        'Node 1 and node 2 may independently reach the same counter value at times, but the node ID breaks the tie, keeping every timestamp unique and the whole order consistent with causality.',
+        'Client A gets counter 5 from node 2, then sends that maximum to node 1. Node 1\'s counter is 1, so it moves up to 5. The next operation on node 1 is 6.',
+        'Both nodes can reach the same counter. The node id breaks the tie, so every timestamp is unique, and the order stays consistent with causality.',
       ],
       metrics: { consistent: 'Yes', counter: '1 → 6' },
       scene: {
@@ -125,7 +125,7 @@ export default {
       tag: 'insight',
       title: 'Lamport timestamps are not version vectors',
       body: [
-        'They are often confused, but they serve different purposes. <span class="term">Version vectors</span> (Chapter 5) can tell whether two operations are <b>concurrent or causally dependent</b>. Lamport timestamps always impose a <b>total order</b> — from the order alone, you <b>cannot tell</b> whether two operations were actually concurrent or one depended on the other.',
+        'Do not confuse them. A <span class="term">version vector</span> says whether two operations are concurrent or one depends on the other. A Lamport timestamp always imposes a <b>total order</b>. From that order alone you <b>cannot tell</b> which case it was.',
       ],
       metrics: { consistent: 'Total order only', counter: '—' },
       compare: {
@@ -143,10 +143,11 @@ export default {
       tag: 'problem',
       title: 'Timestamp ordering is not sufficient',
       body: [
-        'Take username uniqueness: two users race to register the same name; the book\'s rule-of-thumb is "pick the lower timestamp as winner, after the fact". That works once you have <b>collected every registration attempt</b> and can compare them.',
-        'But a node handling one request <b>right now</b> cannot know if another node is concurrently registering the same name with a lower timestamp it hasn\'t heard about yet. To be sure, it would have to check with every other node — and if one is unreachable, the whole thing grinds to a halt. The total order only <b>emerges after the fact</b>; you also need to know <i>when it is finalized</i>.',
+        'Two users race for the same username. The later rule is: the lower timestamp wins. That works only after you have <b>collected every registration</b>.',
+        'The node answering <b>now</b> does not know if another node is claiming the same name with a lower timestamp. Checking every node stops the system if one node is unreachable. The total order <b>appears only after the fact</b>. You also need to know when it is final.',
+        'Asking a majority instead of every node does not fix it either: the one node you skipped could be the one holding a lower, still-unseen timestamp for the same name. Unlike a quorum read of a register, a uniqueness check has no "overlap" argument to fall back on, because any absent node might hold the deciding claim.',
       ],
-      callout: { kind: 'warn', text: 'A total order of operations alone cannot implement a uniqueness constraint — you additionally need to know your order will never be revised.' },
+      callout: { kind: 'warn', text: 'A total order is not enough for a unique name. You also need to know the order will not change.' },
       metrics: { consistent: 'Total order ≠ enough', counter: '—' },
       bad: ['consistent'],
       scene: {
@@ -164,7 +165,8 @@ export default {
       tag: 'recap',
       title: 'Recap: sequence number ordering',
       body: [
-        'Logical sequence numbers are compact and give a total order. A single leader\'s log gets causal consistency for free; naive multi-node generators (odd/even, physical clocks, blocks) do not. Lamport timestamps fix that with a max-seen-so-far rule — but a total order alone still cannot decide uniqueness constraints in real time, since the order is only final in hindsight.',
+        'Sequence numbers are a few bytes and totally ordered. A follower that applies the leader\'s log in order stays causally consistent, even while it lags. Odd/even counters, wall clocks, and number blocks do not.',
+        'Lamport timestamps respect causality by carrying the max counter seen so far. The order is final only after every operation is collected. It cannot decide a unique name at the moment the request arrives.',
       ],
       metrics: { consistent: 'Needs finality too', counter: 'Lamport' },
       compare: {

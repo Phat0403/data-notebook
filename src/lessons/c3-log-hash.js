@@ -21,12 +21,12 @@ export default {
     { id: 'disk', label: 'Disk used', icon: 'HardDrive' },
   ],
   goals: [
-    { text: 'Why appending to a log is the fastest possible write', step: 1 },
+    { text: 'Why a cheap append can mean an expensive read', step: 1 },
     { text: 'Indexes: speed up reads, slow down writes', step: 2 },
     { text: 'A hash map of key → byte offset (Bitcask)', step: 3 },
-    { text: 'Segments, compaction and merging reclaim disk space', step: 4 },
+    { text: 'Segments, compaction and merging reclaim disk space', step: 5 },
     { text: 'Tombstones, crash recovery, checksums and a single writer', step: 7 },
-    { text: 'The limits: keys must fit in RAM, no range queries', step: 9 },
+    { text: 'The limits: the index must fit in RAM, ranges are slow', step: 9 },
   ],
   steps: [
     {
@@ -34,11 +34,13 @@ export default {
       tag: 'setup',
       title: 'The world’s simplest database: two Bash functions',
       body: [
-        'A database must do two things: store data you give it, and give it back later. The simplest version: <code>db_set</code> runs <code>echo "$1,$2" &gt;&gt; database</code>, and <code>db_get</code> greps for the key and takes the <b>last</b> match (<code>tail -n 1</code>).',
-        'Every <code>db_set</code> appends a line; old values are never overwritten. Updating key 42 twice leaves both lines in the file. This is a <span class="term">log</span>: an append-only sequence of records (not necessarily human-readable).',
+        'You changed the attraction listed for city 42. Why does the file still show both attractions, and which one should a reader see? Try a store built from two Bash functions.',
+        '<code>db_set</code> appends one line with <code>echo "$1,$2" &gt;&gt; database</code>. <code>db_get</code> keeps the last matching line, using <code>tail -n 1</code>.',
+        'Every <code>db_set</code> only appends. Old values stay in the file. Update key 42 twice and both lines are still there.',
+        'The latest line wins. This file is a <span class="term">log</span>: an append-only sequence of records. The records do not have to be human-readable.',
       ],
-      callout: { kind: 'insight', text: 'Appending to a file is very efficient — many real databases use an internal log just like this. They add concurrency control, space reclamation, error handling and partial-write detection.' },
-      metrics: { write: 'O(1) append', read: null, disk: 'grows forever' },
+      callout: { kind: 'insight', text: 'Appending to a file is very efficient. Many databases use an internal log like this one. They also handle concurrency, reclaim disk space so the log does not grow forever, catch errors, and detect a record that was only partly written.' },
+      metrics: { write: 'append', read: null, disk: 'grows forever' },
       good: ['write'],
       scene: {
         nodes: { app: { kind: 'app', x: 2, y: 5, label: 'db_set 42 …' } },
@@ -51,7 +53,7 @@ export default {
         },
         links: { w: { from: 'app', to: 'file.2' } },
         flows: [{ link: 'w', kind: 'write', rate: 0.6 }],
-        notes: [{ x: 9, y: 9, w: 16, text: 'Updates append; the latest line wins.' }],
+        notes: [{ x: 9, y: 9, w: 16, text: 'Updates append. The last line for a key wins.' }],
       },
     },
     {
@@ -59,11 +61,12 @@ export default {
       tag: 'problem',
       title: 'Reads scan the whole file',
       body: [
-        '<code>db_get</code> must scan the entire file from start to end for every lookup: cost <b>O(n)</b>. Double the records and a lookup takes twice as long.',
-        'The fix is an <span class="term">index</span>: extra metadata kept on the side as a signpost to the data. It is <i>derived</i> from the primary data — adding or removing it changes only query speed, not content.',
+        '<code>db_get</code> scans the file from the start to the end on every lookup. The cost is <b>O(n)</b>. Even if the first record matches, a later one could replace it. Doubling the record count doubles the number of records examined.',
+        'An <span class="term">index</span> is extra metadata kept beside the data. It works as a signpost to the record you want. The index is derived from the primary data.',
+        'You can rebuild this lookup index from the log. It costs memory and maintenance work but does not change which value wins.',
       ],
-      callout: { kind: 'warn', text: 'The key trade-off: well-chosen indexes speed up reads, but every index slows down writes, since it must be updated on each write. So databases don’t index everything by default — you choose indexes from your query patterns.' },
-      metrics: { write: 'O(1) append', read: 'O(n) scan', disk: 'grows forever' },
+      callout: { kind: 'warn', text: 'A well-chosen index speeds up reads, but writes that affect an index must maintain it too. Databases do not index everything by default. You choose indexes from the queries your application actually runs.' },
+      metrics: { write: 'append', read: 'O(n) scan', disk: 'grows forever' },
       bad: ['read'],
       scene: {
         nodes: { q: { kind: 'user', x: 2, y: 5, label: 'db_get 42' } },
@@ -83,10 +86,11 @@ export default {
       tag: 'solution',
       title: 'Keep a hash map of key → byte offset',
       body: [
-        'The simplest index for an append-only file: an in-memory <span class="term">hash map</span> where every key maps to the <b>byte offset</b> of its latest value. On write, append and update the map; on read, look up the offset, seek, read.',
-        'In Figure 3-1, key <code>123456</code> is at offset 0 and key <code>42</code> at offset 64. This is essentially what <span class="term">Bitcask</span> (Riak’s default storage engine) does.',
+        'The simplest index on an append-only file is an in-memory <span class="term">hash map</span>. Each key maps to the <b>byte offset</b> where its latest record starts.',
+        'A write appends the record and updates the map. A read looks up the offset, seeks to that byte, and reads the value.',
+        'Rewind to before the update. In Figure 3-1, key <code>123456</code> sits at offset 0 and key <code>42</code> sits at offset 64. The next write to 42 moves its pointer to the new record. This is the idea behind <span class="term">Bitcask</span>.',
       ],
-      callout: { kind: 'book', text: 'Bitcask requires all keys to fit in RAM; values can be larger than memory, needing just one disk seek — or none if the data is already in the filesystem cache.' },
+      callout: { kind: 'book', text: 'The hash map stays entirely in RAM, so every key must fit in memory. Values may be larger than memory. A read takes one disk seek, or no disk I/O if that part of the file is already in the filesystem cache.' },
       changes: ['+ In-memory hash map', '~ Lookup = one seek'],
       metrics: { write: 'append + map', read: '1 seek', disk: 'grows forever' },
       good: ['read'],
@@ -107,8 +111,8 @@ export default {
       tag: 'case',
       title: 'Where Bitcask shines: many writes per key',
       body: [
-        'Bitcask suits workloads where each key’s value is updated very often. Example: the key is the URL of a cat video and the value is its play count, incremented on every play.',
-        'Lots of writes, but not too many distinct keys — so all keys fit in memory.',
+        'Bitcask fits a workload where the value for each key is updated very often. The book’s example: the key is the URL of a cat video, and the value is the play count, incremented every time someone hits play.',
+        'There are many writes, but not many distinct keys, so the keys fit in memory. You get a large number of writes per key.',
       ],
       metrics: { write: 'append + map', read: '1 seek', disk: 'grows forever' },
       bad: ['disk'],
@@ -127,15 +131,15 @@ export default {
       tag: 'technique',
       title: 'Segments and compaction (Figure 3-2)',
       body: [
-        'To avoid running out of disk, break the log into <span class="term">segments</span> of a certain size: close a segment when it is full and start writing a new one.',
-        'Then run <span class="term">compaction</span> on closed segments: throw away duplicate keys and keep only the most recent update for each key. Twelve records shrink to three.',
+        'Appending forever fills the disk. Break the log into <span class="term">segments</span> of a certain size. When a segment is full, close it and write new records to the next segment.',
+        '<span class="term">Compaction</span> throws away duplicate keys in a closed segment and keeps only the most recent value for each key. In Figure 3-2, twelve records become three: <code>yawn: 511</code>, <code>mew: 1082</code>, <code>purr: 2108</code>.',
       ],
       changes: ['+ Segment files', '+ Compaction'],
       metrics: { write: 'append + map', read: '1 seek', disk: '12 → 3 records' },
       good: ['disk'],
       scene: {
         groups: {
-          seg: row(0, 1.5, 'Data file segment', seg1.map((t) => ({ t, mark: t === 'mew: 1082' ? undefined : 'dead' }))),
+          seg: row(0, 1.5, 'Data file segment', seg1.map((t) => ({ t, mark: 'dead' }))),
           seg2: row(0, 4, null, seg1b.map((t) => ({ t, mark: ['yawn: 511', 'purr: 2108', 'mew: 1082'].includes(t) ? 'hit' : 'dead' }))),
           comp: row(8, 11, 'Compacted segment', [{ t: 'yawn: 511', tone: 'green' }, { t: 'mew: 1082', tone: 'green' }, { t: 'purr: 2108', tone: 'green' }]),
         },
@@ -149,9 +153,10 @@ export default {
       tag: 'technique',
       title: 'Compact and merge segments together (Figure 3-3)',
       body: [
-        'Compaction makes segments much smaller, so we can also <b>merge</b> several segments while compacting. Segments are never modified: the merged result goes to a <b>new file</b>.',
-        'This runs in a background thread while reads and writes continue on the old segments. When done, reads switch to the merged segment and the old files are deleted.',
-        'Each segment has its own hash map. A lookup checks the newest segment’s map first, then the next older one; merging keeps the number of segments small.',
+        'Compaction often makes a segment much smaller, because a key is overwritten several times inside one segment. Several segments can be merged in the same pass.',
+        'Segments are never modified after they are written. The merged segment is a <b>new file</b>.',
+        'Merging runs in a background thread. Readers still use the closed files while writes go to a separate active segment. Publish the new file and its index together. Retire the inputs once existing readers finish.',
+        'Each segment has its own in-memory hash map, from key to file offset. A lookup checks the newest segment’s map first, then the next older one. Merging keeps the number of segments small, so a lookup does not consult many maps.',
       ],
       metrics: { write: 'append + map', read: 'few maps', disk: '24 → 4 records' },
       good: ['disk'],
@@ -171,15 +176,17 @@ export default {
       tag: 'technique',
       title: 'Making it work: format, deletes, crashes, concurrency',
       body: [
-        '<b>File format:</b> binary beats CSV — encode the string length in bytes, then the raw string, no escaping. <b>Deleting:</b> append a special deletion record, a <span class="term">tombstone</span>; merging then discards earlier values for that key.',
-        '<b>Crash recovery:</b> in-memory hash maps are lost on restart. Re-reading every segment is slow, so Bitcask stores a snapshot of each segment’s map on disk. <b>Partially written records:</b> checksums let corrupted tails be detected and ignored.',
-        '<b>Concurrency:</b> writes are strictly sequential, so typically there is <b>one writer thread</b>; immutable segments can be read by many threads at once.',
+        'CSV is a poor log format. A binary format is faster and simpler: write the length of the string in bytes, then the raw bytes, with no escaping.',
+        'To delete a key, append a special deletion record, a <span class="term">tombstone</span>. A lookup stops there: “deleted” is not a miss. Keep the marker if an older value could survive elsewhere, or the next lookup could bring it back.',
+        'A restart loses the in-memory hash maps. You can rebuild a map by reading the whole segment, but large segments make restart slow.',
+        'Load a saved map, then scan records after its checkpoint. Here the delete of <code>yawn</code> is valid, but the final <code>mew</code> fails its checksum. Ignore that torn append and keep 1090.',
+        'Writes are appended in a strictly sequential order, so a common choice is <b>one writer thread</b>. Segment files are append-only and otherwise immutable, so many threads can read them at the same time.',
       ],
       metrics: { write: 'append + map', read: '1 seek', disk: 'compacted' },
       scene: {
         groups: {
           seg: row(0, 2, 'Active segment', ['mew: 1090', 'purr: 2120', { t: 'yawn: ✝', tone: 'red', mark: 'new', sub: 'tombstone' }, { t: 'mew: 10▒', tone: 'amber', mark: 'dead', sub: 'bad checksum' }]),
-          snap: { x: 0, y: 9, dir: 'row', label: 'Hash-map snapshot on disk', cells: ['mew → 0', 'purr → 12'], cw: 5 },
+          snap: { x: 0, y: 9, dir: 'row', label: 'Map before delete', cells: ['mew → 0', 'purr → 12'], cw: 5 },
         },
         nodes: {
           w: { kind: 'worker', x: 24, y: 2.8, label: 'One writer', icon: 'Pencil' },
@@ -195,8 +202,8 @@ export default {
       tag: 'insight',
       title: 'Why not update in place?',
       body: [
-        'Appending looks wasteful, but it wins: appending and merging are <b>sequential writes</b>, much faster than random writes on both spinning disks and SSDs.',
-        'Concurrency and crash recovery are much simpler when segments are immutable: a crash can’t leave a value half old, half new. And merging old segments avoids fragmentation over time.',
+        'An append-only log looks wasteful. Appending and merging are <b>sequential writes</b>, often faster than scattered overwrites, especially on spinning disks. On SSDs, compare sustained bandwidth as well as total bytes written.',
+        'Concurrency and crash recovery are simpler when segment files are immutable. A crash cannot leave a value that is part old bytes and part new bytes. Merging old segments also avoids data files that fragment over time.',
       ],
       metrics: { write: 'sequential', read: '1 seek', disk: 'compacted' },
       good: ['write'],
@@ -206,7 +213,7 @@ export default {
           rnd: { x: 21, y: 2, dir: 'row', cw: 2.4, label: 'In place: random writes', cells: [{ t: '3', tone: 'red' }, '·', { t: '1', tone: 'red' }, '·', '·', { t: '2', tone: 'red' }] },
           torn: { x: 21, y: 9, dir: 'row', cw: 6, label: 'Crash mid-overwrite', cells: [{ t: 'old½ + new½', tone: 'red', mark: 'dead' }] },
         },
-        nodes: { ok: { kind: 'disk', icon: 'CircleCheck', tone: 'green', x: 8, y: 10, label: 'Immutable segments', sub: 'nothing torn' } },
+        nodes: { ok: { kind: 'disk', icon: 'CircleCheck', tone: 'green', x: 8, y: 10, label: 'Immutable segments', sub: 'old value intact' } },
       },
     },
     {
@@ -214,11 +221,12 @@ export default {
       tag: 'tradeoff',
       title: 'Limits of the hash table index',
       body: [
-        'The hash table <b>must fit in memory</b>. An on-disk hash map is hard to make fast: lots of random I/O, expensive to grow when full, fiddly collision handling.',
-        '<b>Range queries are inefficient</b>: to fetch all keys between <code>kitty00000</code> and <code>kitty99999</code> you must look up each key individually.',
+        'The hash table must fit in memory. A very large number of keys does not fit, and then this index does not work.',
+        'An on-disk hash map is hard to make fast. It needs a lot of random I/O, growing it when full is expensive, and hash collisions need fiddly logic.',
+        '<b>Range queries are not efficient.</b> You cannot easily fetch every key from <code>kitty00000</code> to <code>kitty99999</code>. You would look up each key on its own in the hash maps.',
       ],
-      callout: { kind: 'tip', text: 'Next: an index structure without these limits — SSTables and LSM-trees.' },
-      metrics: { write: 'sequential', read: 'no ranges', disk: 'compacted' },
+      callout: { kind: 'tip', text: 'Next: an index that does not have these two limits — SSTables and LSM-trees.' },
+      metrics: { write: 'sequential', read: 'slow ranges', disk: 'compacted' },
       bad: ['read'],
       scene: {
         nodes: {
@@ -236,12 +244,12 @@ export default {
       short: 'Recap',
       tag: 'recap',
       title: 'Recap: log + hash index',
-      body: ['An append-only log gives the fastest writes; an in-memory hash index makes reads one seek; segments with compaction and merging keep disk use bounded.'],
+      body: ['Check maps newest first. A hit locates the record directly; a cached record needs no disk read. Compaction reclaims space from old versions, not from live data.'],
       compare: {
         head: ['', 'Plain log (db_get)', 'Log + hash index (Bitcask)'],
         rows: [
           ['Write', 'Append', 'Append + update map'],
-          ['Point lookup', 'O(n) scan', 'One seek'],
+          ['Point lookup', 'O(n) scan', 'One seek on a cold hit'],
           ['Disk space', 'Grows forever', 'Compaction + merging'],
           ['Range queries', 'Scan', 'Not efficient'],
           ['Requirement', '—', 'All keys fit in RAM'],

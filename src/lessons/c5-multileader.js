@@ -6,7 +6,7 @@ export default {
   chapter: 5,
   order: 5,
   title: 'Multi-Leader Replication and Write Conflicts',
-  summary: 'Letting more than one node accept writes solves the "writes must all go through one place" problem — at the cost of conflicts that someone has to resolve.',
+  summary: 'Local writes can continue across a network split. Decide which changes can merge and which must go through one authority.',
   minutes: 16,
   level: 'intermediate',
   pages: '161–171',
@@ -21,7 +21,7 @@ export default {
     { text: 'Three use cases: datacenters, offline clients, collaborative editing', step: 2 },
     { text: 'Write conflicts: detection and convergence', step: 4 },
     { text: 'Avoidance, custom resolution, automatic resolution', step: 5 },
-    { text: 'What counts as a conflict, and replication topologies', step: 7 },
+    { text: 'Conflicts across records and replication topologies', step: 8 },
   ],
   steps: [
     {
@@ -29,8 +29,9 @@ export default {
       tag: 'setup',
       title: 'The single-leader downside: everything funnels through one node',
       body: [
-        'Single-leader replication has one big weakness: there is exactly one leader, and <b>every write</b> must reach it. Lose connectivity to it — even briefly — and you cannot write.',
-        'A natural extension: let <b>more than one node</b> accept writes. Each such node, called a leader, replicates its writes to all the others — and also acts as a follower for the others. This is <span class="term">multi-leader replication</span> (master–master, active/active).',
+        'The link from Tokyo to London fails. Can a Tokyo editor still rename a page if London owns the only writable copy? A local read replica can show the page but cannot accept the edit.',
+        'With <span class="term">multi-leader replication</span>, both sites can accept changes to the same page and forward them to each other. Each leader also follows the other’s changes.',
+        'Now both editors can save during the outage. What should the title be when the link recovers?',
       ],
       metrics: { leaders: 1, conflicts: false },
       scene: {
@@ -46,8 +47,9 @@ export default {
       tag: 'case',
       title: 'Use case 1: one leader per datacenter',
       body: [
-        'With replicas across several datacenters, single-leader forces <i>every</i> write across the internet to wherever the leader lives. Multi-leader lets each datacenter have its own leader: writes are processed locally and replicated asynchronously to the others.',
-        'Compared to single-leader: <b>performance</b> improves (inter-datacenter delay is hidden from users); <b>datacenter outage tolerance</b> improves (each datacenter keeps working independently, catching up later); <b>network-problem tolerance</b> improves (a flaky inter-datacenter link no longer blocks local writes). The price is conflict resolution. Tools: Tungsten Replicator (MySQL), BDR (PostgreSQL), GoldenGate (Oracle).',
+        'A remote client must reach the single leader even if all followers replicate asynchronously. That client’s round trip is separate from any wait for follower acknowledgements.',
+        'Give each site a local leader and local followers. Send changes between leaders asynchronously. Local saves no longer wait on the long link, and surviving sites need not elect a new leader just because another site is down.',
+        'The cost is independent decisions. Both sites might issue ID 501 or approve the same booking. A site lost before replication can also take recent writes with it. In a single datacenter, the latency savings rarely justify this complexity.',
       ],
       metrics: { leaders: 2, conflicts: null },
       scene: {
@@ -67,10 +69,11 @@ export default {
       tag: 'case',
       title: 'Use case 2–3: offline clients and collaborative editing',
       body: [
-        'Use case 2 — <b>clients with offline operation</b>: a calendar app must read and write while disconnected. Each device acts as its own leader with a local database; an asynchronous multi-leader sync reconciles devices when connectivity returns, sometimes after hours or days. CouchDB is built around this.',
-        'Use case 3 — <b>collaborative editing</b> (Google Docs, Etherpad): each keystroke is applied instantly to the local replica and asynchronously propagated to others. Requiring a lock per edit reduces this to single-leader with transactions; making the unit of change tiny (a keystroke) for fast collaboration brings back every multi-leader challenge, conflict resolution included.',
+        '<b>Offline calendar:</b> you move a meeting to 14:00 on a flight. Meanwhile a colleague cancels it. The phone acts as a local leader. It can show your edit immediately, but cannot know about the cancellation until it reconnects, perhaps hours later.',
+        '<b>Collaborative editor:</b> two people type at the same cursor position. Locking the whole document forces one person to wait. Applying keystrokes locally keeps typing responsive but requires a rule for merging edits when they arrive.',
+        'Both applications must decide how to reconcile independent changes. Interleaving typed text may be sensible; silently restoring a cancelled meeting may not be.',
       ],
-      metrics: { leaders: 'many (one per device/user)', conflicts: null },
+      metrics: { leaders: 'many (one per device)', conflicts: null },
       scene: {
         nodes: {
           phone: { kind: 'phone', x: 0, y: 1, label: 'Phone', sub: 'local leader' },
@@ -79,16 +82,17 @@ export default {
         },
         links: { a: { from: 'phone', to: 'doc', dash: true }, b: { from: 'laptop', to: 'doc', dash: true } },
         flows: [{ link: 'a', kind: 'event', rate: 0.4 }, { link: 'b', kind: 'event', rate: 0.4 }],
-        notes: [{ x: 22, y: 12, w: 14, text: 'Sync lag: minutes to days.' }],
+        notes: [{ x: 22, y: 12, w: 14, text: 'Sync lag: hours or days.' }],
       },
     },
     {
       short: 'Conflict!',
       tag: 'problem',
-      title: 'The big downside: concurrent writes conflict',
+      title: 'Both editors got “saved” before either saw a conflict',
       body: [
-        'Two users concurrently edit a wiki page’s title: user 1 changes it from <code>A</code> to <code>B</code> on leader 1; user 2 changes it from <code>A</code> to <code>C</code> on leader 2, at the same time. Each write succeeds locally. When the changes replicate to each other, a <b>conflict</b> is detected — something that cannot happen with a single leader.',
-        'Detection is asynchronous: both writes already returned "ok" to their users before the conflict surfaces, so it is often too late to simply ask the user to resolve it on the spot. You <i>could</i> make detection synchronous — but then you have given up the whole point of multi-leader replication.',
+        'Both editors start with title A. One saves B on leader 1; the other saves C on leader 2 without seeing B. Neither edit builds on the other, even if they happened minutes apart.',
+        'Both leaders confirm locally. Only when the logs meet can they detect competing edits. By then the editors may have closed the page.',
+        'One leader could check “replace only if the title is still A” and reject the second edit. A blind overwrite can still lose an edit, even on one leader. Coordinating that check across sites would sacrifice independent saves during a split.',
       ],
       metrics: { leaders: 2, conflicts: true },
       bad: ['conflicts'],
@@ -112,14 +116,15 @@ export default {
       tag: 'solution',
       title: 'Converging to the same value everywhere',
       body: [
-        'If each leader just applied writes in the order it saw them, leader 1 could end at <code>C</code> while leader 2 ends at <code>B</code> — permanently inconsistent. Every replication scheme must <b>converge</b>: all replicas reach the same final value.',
-        'Ways to achieve convergence: give each write a unique ID (timestamp, UUID, hash) and let the highest ID win — if the ID is a timestamp, this is <span class="term">last write wins</span> (LWW), popular but <b>prone to silently discarding writes</b>; let a higher-numbered replica’s writes always beat a lower-numbered one’s (also loses data); merge values together (e.g. alphabetically concatenate to get "B/C"); or record the conflict explicitly and resolve it later, possibly by asking the user.',
+        '“Keep the last title received” leaves leader 1 with C and leader 2 with B. Both have processed every message, yet they disagree.',
+        '<b>Convergence</b> means the same set of changes produces the same final state everywhere. Last write wins (LWW) picks the largest timestamp, with a shared tie-breaker such as a unique write ID. A fixed priority by origin also picks a winner. Both discard an edit.',
+        'Alternatively, both leaders can keep the set {B, C} for review or merge it into “B/C” in sorted order. Agreement alone does not tell you which title the editors wanted.',
       ],
       metrics: { leaders: 2, conflicts: true },
       scene: {
         nodes: {
-          l1: { kind: 'db', x: 0, y: 6, label: 'Leader 1', sub: 'sees: B then C' },
-          l2: { kind: 'db', x: 24, y: 6, label: 'Leader 2', sub: 'sees: C then B' },
+          l1: { kind: 'db', x: 0, y: 6, label: 'Leader 1', sub: 'sees B, then C' },
+          l2: { kind: 'db', x: 24, y: 6, label: 'Leader 2', sub: 'sees C, then B' },
         },
         groups: { result: { x: 8, y: 12, label: 'Must converge to', cells: [{ t: 'same value on both', mark: 'hit', tone: 'green' }] } },
         links: { a: { from: 'l1', to: 'result.0' }, b: { from: 'l2', to: 'result.0' } },
@@ -130,16 +135,16 @@ export default {
       tag: 'technique',
       title: 'Where conflict-resolution code runs',
       body: [
-        'Most multi-leader tools let application code resolve conflicts, either <b>on write</b> — a conflict handler runs in the background the instant a conflict is detected in the replicated log (e.g. Bucardo runs a Perl snippet; it must run fast and cannot prompt a user) — or <b>on read</b> — all conflicting versions are stored, and returned together the next time the data is read, letting the application or the user pick (CouchDB works this way).',
-        'Conflict resolution normally applies per <b>row or document</b>, not per transaction: a transaction that writes several rows has each write considered separately.',
-        'Amazon’s shopping cart is a cautionary tale: its resolver once kept items <i>added</i> to a cart during a conflict but dropped items <i>removed</i> — so removed items sometimes mysteriously reappeared.',
+        '<b>On write:</b> a background handler runs when a replicated change conflicts with local data. It can apply a rule quickly, but cannot wait for an editor to choose a title.',
+        '<b>On read:</b> preserve competing versions. The application fetches them, asks an editor or merges automatically, then writes back the resolution with both versions as its basis.',
+        'Check the unit of resolution. A system that merges one row at a time may split the effects of a transaction that changed several rows together.',
       ],
-      callout: { kind: 'warn', text: 'Amazon shopping-cart conflict handler: added items survived merges, removed items silently didn’t — they reappeared for customers.' },
+      callout: { kind: 'warn', text: 'Amazon’s cart: conflict handling preserved additions and dropped removals, so deleted items came back.' },
       metrics: { leaders: 2, conflicts: true },
       scene: {
         nodes: {
           onw: { kind: 'worker', x: 2, y: 2, label: 'On-write handler', sub: 'fast, no user prompt' },
-          onr: { kind: 'app', x: 20, y: 2, label: 'On-read merge', sub: 'app/user decides' },
+          onr: { kind: 'app', x: 20, y: 2, label: 'On-read merge', sub: 'app or user decides' },
           cart: { kind: 'doc', x: 11, y: 12, label: 'Shopping cart', tags: [{ text: 'removed item reappears', tone: 'red' }] },
         },
         links: { a: { from: 'onw', to: 'cart' }, b: { from: 'onr', to: 'cart' } },
@@ -150,17 +155,18 @@ export default {
       tag: 'solution',
       title: 'Avoidance and automatic resolution',
       body: [
-        'The simplest strategy is <span class="term">conflict avoidance</span>: route all writes for a given record through the same leader (e.g. always route a user’s own data to their "home" datacenter). This is a widely recommended approach, but it breaks down the moment a record’s designated leader has to change — say, after a datacenter failure, or the user relocates.',
-        'Active research areas aim to resolve conflicts automatically: <span class="term">CRDTs</span> (conflict-free replicated data types — sets, maps, lists, counters that merge sensibly; used in Riak 2.0), mergeable persistent data structures (git-like three-way merges), and <span class="term">operational transformation</span> — the algorithm behind Etherpad and Google Docs, designed for concurrently edited ordered lists like text characters.',
+        '<b>Avoid competing leaders:</b> route all edits for one record to its home site. Moving ownership safely means stopping writes at the old site and catching up the new one. A routing change alone can leave both accepting writes.',
+        '<b>Merge by design:</b> a conflict-free replicated data type (CRDT) defines how to combine concurrent changes. For an increment-only counter, A and B each increment their own component. Merge by taking the larger count for each component, then sum them. Both increments survive, and replaying a message adds nothing twice.',
+        'Other tools fit other data. A three-way merge compares both edits to a common ancestor. Operational transformation adjusts edits such as character positions to account for concurrent typing.',
       ],
-      metrics: { leaders: 2, conflicts: 'auto-resolved' },
+      metrics: { leaders: 2, conflicts: 'avoided, or merged' },
       good: ['conflicts'],
       scene: {
         nodes: {
-          a: { kind: 'doc', x: 0, y: 6, label: 'Replica A', sub: 'CRDT counter: +3' },
-          b: { kind: 'doc', x: 20, y: 6, label: 'Replica B', sub: 'CRDT counter: +2' },
+          a: { kind: 'doc', x: 0, y: 6, label: 'Replica A', sub: 'counter incremented' },
+          b: { kind: 'doc', x: 20, y: 6, label: 'Replica B', sub: 'counter incremented' },
         },
-        groups: { merged: { x: 6, y: 12, label: 'Merged', cells: [{ t: 'counter = 5 (no conflict)', tone: 'green' }] } },
+        groups: { merged: { x: 6, y: 12, label: 'CRDT merge', cells: [{ t: 'both increments kept', tone: 'green' }] } },
         links: { x: { from: 'a', to: 'merged.0' }, y: { from: 'b', to: 'merged.0' } },
       },
     },
@@ -169,16 +175,18 @@ export default {
       tag: 'insight',
       title: 'What counts as a conflict is not always obvious',
       body: [
-        'Two writes to the same field with different values is an unambiguous conflict. But subtler cases exist: a meeting-room booking system must prevent overlapping bookings for the same room. If two bookings for the same slot are created on two different leaders, that <b>is</b> a conflict, even though no single field was written twice — and checking availability before accepting a booking doesn’t prevent it, because the check itself can race across leaders.',
-        'There is no ready-made answer here; it is something to think through when designing the replicated system.',
+        'Some conflicts are obvious. In Figure 5-7, two writes set the same field of the same record to two different values at the same time. That is a conflict.',
+        'Others are easy to miss. A meeting-room system must not have overlapping bookings for the same room. Two bookings for the same room at the same time are a conflict, even though no single field was written twice.',
+        'Each leader can honestly see “free” and insert a different reservation ID. After replication both copies agree on two bookings. <b>Convergence did not enforce the rule.</b>',
+        'If double-booking is unacceptable, send requests for each room to one authority that checks and reserves atomically. When that authority is unreachable, callers must wait or accept a tentative booking.',
       ],
       metrics: { leaders: 2, conflicts: 'subtle cases too' },
       scene: {
         nodes: {
-          l1: { kind: 'db', x: 2, y: 6, label: 'Leader A', sub: 'books room 5, 2–3pm' },
-          l2: { kind: 'db', x: 22, y: 6, label: 'Leader B', sub: 'books room 5, 2–3pm' },
+          l1: { kind: 'db', x: 2, y: 6, label: 'Leader A', sub: 'books room, same slot' },
+          l2: { kind: 'db', x: 22, y: 6, label: 'Leader B', sub: 'books room, same slot' },
         },
-        notes: [{ x: 2, y: 12, w: 28, text: 'Both checked availability first and both said "free" — yet the room is now double-booked.', tone: 'red' }],
+        notes: [{ x: 2, y: 12, w: 28, text: 'Both availability checks said free. The room is now double-booked.', tone: 'red' }],
       },
     },
     {
@@ -186,8 +194,10 @@ export default {
       tag: 'technique',
       title: 'Topologies: who forwards writes to whom',
       body: [
-        'With exactly two leaders there is only one path: each sends writes to the other. With more, several <span class="term">topologies</span> are possible: <b>circular</b> (each node passes writes to one neighbor, MySQL’s default), <b>star</b> (one root forwards to all others, generalizable to a tree), and <b>all-to-all</b> (every leader sends to every other leader).',
-        'In circular and star topologies, writes may pass through several nodes, so each write is tagged with the identifiers of every node it has passed through, to stop infinite replication loops. A single failed node in these topologies can <b>cut off replication</b> between the others until it’s fixed; all-to-all tolerates failures better because messages have alternate paths.',
+        'A <span class="term">replication topology</span> is the set of paths along which writes travel. With two leaders, as in Figure 5-7, there is only one: each sends its writes to the other. With more leaders, several topologies are used (Figure 5-8).',
+        'In a <b>circle</b>, each node forwards changes to the next. In a <b>star</b>, each leader sends its changes to the root, which forwards them to the others. In <b>all-to-all</b>, every leader sends its own writes directly to every other leader.',
+        'In a circle or a star, a write may pass through several nodes before it reaches every replica, so nodes must forward changes they receive. To stop an infinite loop, each node has a unique identifier, and each write in the log is tagged with the identifiers of all the nodes it has passed through. A node ignores a change tagged with its own identifier.',
+        'If one node fails, the circle or the star can stop replication between the others until that node is fixed. Reconfiguring around it is usually manual. A denser topology such as all-to-all tolerates the failure better, because a message can take another path.',
       ],
       metrics: { leaders: 'many', conflicts: 'topology affects ordering' },
       scene: {
@@ -197,7 +207,7 @@ export default {
         },
         links: {
           ab: { from: 'c1', to: 'c2' }, bc: { from: 'c2', to: 'c3' }, ca: { from: 'c3', to: 'c1' },
-          sd: { from: 's1', to: 's2' }, se: { from: 's1', to: 's3' },
+          sd: { from: 's1', to: 's2', heads: 'both' }, se: { from: 's1', to: 's3', heads: 'both' },
         },
         notes: [{ x: -1, y: -4, w: 15, text: 'Circular' }, { x: 15, y: -4, w: 15, text: 'Star' }],
       },
@@ -207,8 +217,9 @@ export default {
       tag: 'tradeoff',
       title: 'All-to-all’s own problem: writes can overtake each other',
       body: [
-        'All-to-all avoids the single-point-of-failure problem but introduces a new one: faster and slower network links mean replication messages can <b>arrive out of order</b>. Client A inserts a row on leader 1; client B updates that same row on leader 3. Leader 2 may receive the <i>update</i> before the <i>insert</i> — from its point of view, an update to a row that doesn’t exist yet.',
-        'A plain timestamp cannot fix this, because clocks across nodes cannot be trusted to agree closely enough (Chapter 8). The right tool is <span class="term">version vectors</span>, covered at the end of this chapter — though many multi-leader systems implement this poorly or not at all (PostgreSQL BDR lacks causal ordering; Tungsten Replicator doesn’t even try to detect conflicts).',
+        'Leader 1 inserts x = 1. Leader 3 receives the insert and increments x. Its link to leader 2 is fast, so the increment reaches leader 2 before the insert. What should leader 2 increment?',
+        'These writes are <b>dependent</b>, not competing edits. Dropping the update leaves x = 1 instead of 2. Sorting by wall clocks is unsafe because the clocks can disagree.',
+        'Carry the prerequisite with the update, for example in a version vector. Leader 2 can then buffer the update until it has applied the insert. Metadata detects the gap; waiting or fetching fills it.',
       ],
       metrics: { leaders: 3, conflicts: 'ordering, not just values' },
       bad: ['conflicts'],
@@ -217,10 +228,11 @@ export default {
           [{ id: 'l1', label: 'Leader 1', kind: 'db' }, { id: 'l2', label: 'Leader 2', kind: 'db' }, { id: 'l3', label: 'Leader 3', kind: 'db' }],
           [
             { op: 'insert x=1', lane: 'l1', t: 0.4, tone: 'green' },
-            { op: 'update x+=1', lane: 'l3', t: 0.6, tone: 'blue' },
-            { msg: 'update x+=1', lane: 'l3', to: 'l2', t: 1, t2: 2.4 },
-            { msg: 'insert x=1', lane: 'l1', to: 'l2', t: 1, t2: 6.8, tone: 'gray' },
-            { mark: 'update arrives before insert at leader 2', t: 2.6, tone: 'red' },
+            { msg: 'insert x=1', lane: 'l1', to: 'l3', t: 1, t2: 2.6 },
+            { msg: 'insert x=1', lane: 'l1', to: 'l2', t: 1, t2: 8.5, tone: 'gray' },
+            { op: 'update x+=1', lane: 'l3', t: 3.3, tone: 'blue' },
+            { msg: 'update x+=1', lane: 'l3', to: 'l2', t: 4, t2: 5.6 },
+            { mark: 'leader 2 must wait for insert', t: 5.8, tone: 'red' },
           ],
         ),
       },
@@ -228,17 +240,18 @@ export default {
     {
       short: 'Recap',
       tag: 'recap',
-      title: 'Recap: multi-leader trades availability for conflicts',
+      title: 'Recap: multi-leader trades a single write path for conflicts',
       body: [
-        'Multi-leader replication removes the single point of failure for writes and fits datacenters, offline devices, and collaborative editing well — but the price is always conflict detection, resolution, and topology-dependent ordering problems.',
+        'Ask whether two sites must accept independent edits to the <i>same</i> data. Leading different partitions at different sites is still single-leader replication per partition.',
+        'When independent edits are necessary, separate competing versions from missing prerequisites. Merge or resolve competing titles; delay a dependent increment until its insert arrives.',
       ],
       compare: {
         head: ['', 'Single-leader', 'Multi-leader'],
         rows: [
-          ['Writes possible if one node unreachable', 'No (if it’s the leader)', 'Yes, locally'],
-          ['Cross-datacenter write latency', 'High (goes to remote leader)', 'Low (local leader)'],
-          ['Conflicts', 'Impossible', 'Must detect + resolve'],
-          ['Ordering across nodes', 'Total (one log)', 'Needs version vectors for causality'],
+          ['Writes if you cannot reach one node', 'No, if that node is the leader', 'Yes, on a leader you can reach'],
+          ['Cross-datacenter write latency', 'The write waits for the remote leader', 'Local leader; other datacenters are async'],
+          ['Competing edits', 'One write order; check for stale edits', 'Resolve independent histories'],
+          ['Causal order for one key', 'One ordered log', 'Track and enforce dependencies'],
         ],
       },
       quiz: {
@@ -247,7 +260,7 @@ export default {
         answer: 0,
         explain: 'Clock skew between nodes means a naive timestamp comparison can misorder genuinely causally-related events; version vectors track causality explicitly instead of relying on clocks.',
       },
-      metrics: { leaders: 'many', conflicts: 'inherent trade-off' },
+      metrics: { leaders: 'many', conflicts: 'inherent' },
       scene: {
         nodes: {
           l1: { kind: 'db', x: 2, y: 6, label: 'Leader', icon: 'Crown' },
